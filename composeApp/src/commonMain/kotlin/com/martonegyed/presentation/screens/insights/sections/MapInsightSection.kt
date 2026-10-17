@@ -30,6 +30,7 @@ import cafe.adriel.voyager.navigator.Navigator
 import com.martonegyed.presentation.analytics.AnalyticsSharedModels
 import com.martonegyed.presentation.analytics.StatRange
 import com.martonegyed.presentation.components.common.CollectionEntityType
+import com.martonegyed.presentation.components.common.SkeletonLayout
 import com.martonegyed.presentation.components.common.SkeletonCard
 import com.martonegyed.presentation.components.common.cards.SectionCard
 import com.martonegyed.presentation.components.insights.WorldCountriesMap
@@ -381,9 +382,9 @@ private fun lerpForLegend(start: Color, end: Color, fraction: Float): Color {
 @Composable
 fun MapSectionSkeleton() {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SkeletonCard(height = 260.dp)
+        SkeletonCard(height = 260.dp, layout = SkeletonLayout.MAP)
         repeat(4) {
-            SkeletonCard(height = 68.dp)
+            SkeletonCard(height = 68.dp, layout = SkeletonLayout.RANKING)
         }
     }
 }

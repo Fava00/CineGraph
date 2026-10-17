@@ -10,7 +10,14 @@ import com.martonegyed.domain.repository.AnalyticsRepository
 import com.martonegyed.presentation.analytics.AnalyticsSharedModels
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import com.martonegyed.domain.model.AnalyticsSnapshot
+import com.martonegyed.presentation.analytics.AnalyticsResultCache
+import com.martonegyed.presentation.analytics.AnalyticsCacheKey
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -19,56 +26,66 @@ import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.LocalDate
 import kotlin.collections.emptyList
 
+private data class WrappedYear(val year: Int?) : AnalyticsCacheKey<YearInReviewState> {
+    override fun dependencies(source: AnalyticsSnapshot): Any = AnalyticsFilters.filterMoviesByYear(source.viewings, year)
+}
+
 class YearInReviewScreenModel(
     private val analyticsRepository: AnalyticsRepository,
-    private val calculationDispatcher: CoroutineDispatcher = Dispatchers.Default
+    private val calculationDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val resultCache: AnalyticsResultCache = AnalyticsResultCache()
 ) : ScreenModel {
-
     private val _state = MutableStateFlow(YearInReviewState())
     val state = _state.asStateFlow()
-
-    private var allWatchedMovies: List<Movie> = emptyList()
+    private var snapshot: AnalyticsSnapshot? = null
+    private var observationJob: Job? = null
+    private var calculationJob: Job? = null
+    private val calculationMutex = Mutex()
 
     init {
-        load()
-    }
-
-
-    fun setYear(year: Int) {
-        if (_state.value.selectedYear == year) return
-        _state.value = compute(
-            movies = allWatchedMovies,
-            state = _state.value.copy(selectedYear = year, isLoading = true)
-        )
-    }
-
-    private fun load() {
-        screenModelScope.launch {
-            _state.value = _state.value.copy(isLoading = true)
-
-            analyticsRepository.observeSnapshots().collectLatest { snapshot ->
-                allWatchedMovies = snapshot.viewings
-
-                var input: YearInReviewState
-                var result: YearInReviewState
-                do {
-                input = _state.value
-                val resolvedYear = AnalyticsFilters.normalizeYear(input.selectedYear, snapshot.availableYears)
-                result = withContext(calculationDispatcher) { compute(
-                    movies = allWatchedMovies,
-                    state = YearInReviewState(
-                        isLoading = false,
-                        selectedYear = resolvedYear,
-                        availableYears = snapshot.availableYears
-                    )
-                ) }
-                } while (_state.value !== input)
-                _state.value = result
+        observationJob = screenModelScope.launch {
+            analyticsRepository.observeSnapshots().collect { source ->
+                snapshot = source
+                _state.value = _state.value.copy(availableYears = source.availableYears)
+                recalculate()
             }
         }
     }
 
-    private fun compute(
+    override fun onDispose() {
+        observationJob?.cancel()
+        observationJob = null
+        calculationJob?.cancel()
+        calculationJob = null
+        snapshot = null
+    }
+
+    fun setYear(year: Int) {
+        if (_state.value.selectedYear == year) return
+        _state.value = _state.value.copy(selectedYear = year)
+        recalculate()
+    }
+
+    private fun recalculate() {
+        val source = snapshot ?: return
+        val year = AnalyticsFilters.normalizeYear(_state.value.selectedYear, source.availableYears)
+        _state.value = _state.value.copy(isUpdating = !_state.value.isLoading)
+        calculationJob?.cancel()
+        calculationJob = screenModelScope.launch {
+            val result = calculationMutex.withLock {
+                withContext(calculationDispatcher) {
+                resultCache.getOrCompute(source, WrappedYear(year)) {
+                    compute(source.viewings, YearInReviewState(isLoading = false,
+                        selectedYear = year, availableYears = source.availableYears))
+                }
+            }
+            }
+            _state.value = if (result.availableYears == source.availableYears) result
+                else result.copy(availableYears = source.availableYears)
+        }
+    }
+
+    private suspend fun compute(
         movies: List<Movie>,
         state: YearInReviewState
     ): YearInReviewState {
@@ -163,14 +180,19 @@ class YearInReviewScreenModel(
             }
         }
 
-        val actorRows = AnalyticsEntityAggregator.aggregate(
+        currentCoroutineContext().ensureActive()
+        val actorRows = AnalyticsEntityAggregator.rankings(
+            limit = 20,
+            metrics = setOf(AnalyticsSharedModels.AnalyticsEntityMetric.COUNT, AnalyticsSharedModels.AnalyticsEntityMetric.AVG_RATING),
             movies = filtered,
             selector = { it.actors.orEmpty() },
             nameOf = { it.name },
             photoOf = { it.profilePath }
         )
 
-        val directorRows = AnalyticsEntityAggregator.aggregate(
+        val directorRows = AnalyticsEntityAggregator.rankings(
+            limit = 20,
+            metrics = setOf(AnalyticsSharedModels.AnalyticsEntityMetric.COUNT, AnalyticsSharedModels.AnalyticsEntityMetric.AVG_RATING),
             movies = filtered,
             selector = { it.crew.orEmpty().filter { person -> person.job == "Director" } },
             nameOf = { it.name },
@@ -207,14 +229,8 @@ class YearInReviewScreenModel(
                 averageRating = averageRating,
                 totalRevenue = uniqueMovies.sumOf { it.revenue ?: 0L }
             ),
-            mostWatchedDirector = AnalyticsEntityAggregator.sort(
-                directorRows,
-                AnalyticsSharedModels.AnalyticsEntityMetric.COUNT
-            ).firstOrNull(),
-            mostWatchedActor = AnalyticsEntityAggregator.sort(
-                actorRows,
-                AnalyticsSharedModels.AnalyticsEntityMetric.COUNT
-            ).firstOrNull(),
+            mostWatchedDirector = directorRows[AnalyticsSharedModels.AnalyticsEntityMetric.COUNT].firstOrNull(),
+            mostWatchedActor = actorRows[AnalyticsSharedModels.AnalyticsEntityMetric.COUNT].firstOrNull(),
             highestRatedByUser = highestRatedByUser,
             highestRatedByTmdb = highestRatedByTmdb,
             lowestRatedByTmdb = lowestRatedByTmdb,
@@ -224,11 +240,11 @@ class YearInReviewScreenModel(
             firstMovie = firstMovie,
             lastMovie = lastMovie,
             genreRankingByCount = AnalyticsEntityAggregator
-                .sort(genreRows, AnalyticsSharedModels.AnalyticsEntityMetric.COUNT)
+                .sortCancellable(genreRows, AnalyticsSharedModels.AnalyticsEntityMetric.COUNT)
                 .take(20)
                 .map { RankRow(label = it.name, count = it.count, averageRating = it.avgRating) },
             genreRankingByAverageRating = AnalyticsEntityAggregator
-                .sort(genreRows, AnalyticsSharedModels.AnalyticsEntityMetric.AVG_RATING)
+                .sortCancellable(genreRows, AnalyticsSharedModels.AnalyticsEntityMetric.AVG_RATING)
                 .take(20)
                 .map { RankRow(label = it.name, count = it.count, averageRating = it.avgRating) },
             /*centuryRankingByCount = AnalyticsEntityAggregator
@@ -240,11 +256,11 @@ class YearInReviewScreenModel(
                 .take(20)
                 .map { RankRow(label = it.name, count = it.count, averageRating = it.avgRating) },*/
             languageRankingByCount = AnalyticsEntityAggregator
-                .sort(languageRows, AnalyticsSharedModels.AnalyticsEntityMetric.COUNT)
+                .sortCancellable(languageRows, AnalyticsSharedModels.AnalyticsEntityMetric.COUNT)
                 .take(20)
                 .map { RankRow(label = it.name, count = it.count, averageRating = it.avgRating) },
             languageRankingByAverageRating = AnalyticsEntityAggregator
-                .sort(languageRows, AnalyticsSharedModels.AnalyticsEntityMetric.AVG_RATING)
+                .sortCancellable(languageRows, AnalyticsSharedModels.AnalyticsEntityMetric.AVG_RATING)
                 .take(20)
                 .map { RankRow(label = it.name, count = it.count, averageRating = it.avgRating) },
             newVsOld = listOf(
@@ -255,29 +271,25 @@ class YearInReviewScreenModel(
                 PieSliceRow(label = "First-time", count = filtered.count { !it.isRewatch }),
                 PieSliceRow(label = "Rewatch", count = filtered.count { it.isRewatch })
             ).filter { it.count > 0 },
-            actorRankingByCount = AnalyticsEntityAggregator
-                .sort(actorRows, AnalyticsSharedModels.AnalyticsEntityMetric.COUNT)
+            actorRankingByCount = actorRows[AnalyticsSharedModels.AnalyticsEntityMetric.COUNT]
                 .take(20)
                 .map { RankRow(label = it.name, count = it.count, averageRating = null) },
 
-            actorRankingByAverageRating = AnalyticsEntityAggregator
-                .sort(actorRows, AnalyticsSharedModels.AnalyticsEntityMetric.AVG_RATING)
+            actorRankingByAverageRating = actorRows[AnalyticsSharedModels.AnalyticsEntityMetric.AVG_RATING]
                 .take(20)
                 .map { RankRow(label = it.name, count = it.count, averageRating = it.avgRating) },
-            directorRankingByCount = AnalyticsEntityAggregator
-                .sort(directorRows, AnalyticsSharedModels.AnalyticsEntityMetric.COUNT)
+            directorRankingByCount = directorRows[AnalyticsSharedModels.AnalyticsEntityMetric.COUNT]
                 .take(20)
                 .map { RankRow(label = it.name, count = it.count, averageRating = it.avgRating) },
-            directorRankingByAverageRating = AnalyticsEntityAggregator
-                .sort(directorRows, AnalyticsSharedModels.AnalyticsEntityMetric.AVG_RATING)
+            directorRankingByAverageRating = directorRows[AnalyticsSharedModels.AnalyticsEntityMetric.AVG_RATING]
                 .take(20)
                 .map { RankRow(label = it.name, count = it.count, averageRating = it.avgRating) },
             countryRankingByCount = AnalyticsEntityAggregator
-                .sort(countryRows, AnalyticsSharedModels.AnalyticsEntityMetric.COUNT)
+                .sortCancellable(countryRows, AnalyticsSharedModels.AnalyticsEntityMetric.COUNT)
                 .take(20)
                 .map { RankRow(label = it.name, count = it.count, averageRating = it.avgRating) },
             countryRankingByAverageRating = AnalyticsEntityAggregator
-                .sort(countryRows, AnalyticsSharedModels.AnalyticsEntityMetric.AVG_RATING)
+                .sortCancellable(countryRows, AnalyticsSharedModels.AnalyticsEntityMetric.AVG_RATING)
                 .take(20)
                 .map { RankRow(label = it.name, count = it.count, averageRating = it.avgRating) },
             mapCountries = AnalyticsFilters.computeMapCountries(filtered)

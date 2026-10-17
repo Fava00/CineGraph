@@ -33,6 +33,7 @@ import com.martonegyed.presentation.components.statistics.StatisticsHeroRow
 import com.martonegyed.presentation.components.statistics.StatisticsResultCard
 import com.martonegyed.presentation.screens.movies.CollectionType
 import com.martonegyed.presentation.screens.movies.MovieCollectionScreen
+import com.martonegyed.presentation.components.analytics.*
 import kotlinx.coroutines.launch
 import kotlin.time.ExperimentalTime
 
@@ -44,7 +45,8 @@ class StatisticsScreen : Screen {
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
         val screenModel = koinScreenModel<StatisticsScreenModel>()
-        val state by screenModel.state.collectAsState()
+        val requestedState by screenModel.state.collectAsState()
+        val state = rememberAnalyticsResult(requestedState, !requestedState.isLoading && !requestedState.isUpdating) ?: requestedState
         val drawerState = rememberDrawerState(DrawerValue.Closed)
         val scope = rememberCoroutineScope()
 
@@ -58,6 +60,12 @@ class StatisticsScreen : Screen {
         }
         val onRangeChange: (StatRange, Int?, Int?) -> Unit = { range, year, month ->
             screenModel.setRange(range, year, month)
+        }
+        val onSeeAll: () -> Unit = {
+            if (!requestedState.isLoading && !requestedState.isUpdating) {
+                navigator.push(FullStatisticsScreen(state.entityType, state.metric,
+                    state.range, state.selectedYear, state.selectedMonth))
+            }
         }
 
         ModalNavigationDrawer(
@@ -84,42 +92,44 @@ class StatisticsScreen : Screen {
                     )
                 }
             ) { padding ->
-                if (state.isLoading) {
-                    Box(
-                        Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(color = colors.primary)
-                    }
-                    return@Scaffold
-                }
-
                 AdaptiveLayout(
                     modifier = Modifier.fillMaxSize().padding(padding)
                 ) { adaptive ->
                     val scaffoldTokens = adaptive.tokens.scaffold
                     val statsTokens = adaptive.tokens.statisticsScreen
 
-                    if (statsTokens.useTwoPaneLayout) {
-                        StatisticsExpandedContent(
-                            state = state,
-                            navigator = navigator,
-                            statsTokens = statsTokens,
-                            scaffoldTokens = scaffoldTokens,
-                            onEntityChange = onEntityChange,
-                            onMetricChange = onMetricChange,
-                            onRangeChange = onRangeChange
-                        )
-                    } else {
-                        StatisticsCompactContent(
-                            state = state,
-                            navigator = navigator,
-                            statsTokens = statsTokens,
-                            scaffoldTokens = scaffoldTokens,
-                            onEntityChange = onEntityChange,
-                            onMetricChange = onMetricChange,
-                            onRangeChange = onRangeChange
-                        )
+                    if (state.isLoading) {
+                        StatisticsLoadingContent(statsTokens.useTwoPaneLayout,
+                            PaddingValues(scaffoldTokens.horizontalPadding, scaffoldTokens.verticalPadding))
+                        return@AdaptiveLayout
+                    }
+                    Box(Modifier.fillMaxSize()) {
+                        if (statsTokens.useTwoPaneLayout) {
+                            StatisticsExpandedContent(
+                                state = state,
+                                filterState = requestedState,
+                                navigator = navigator,
+                                statsTokens = statsTokens,
+                                scaffoldTokens = scaffoldTokens,
+                                onEntityChange = onEntityChange,
+                                onMetricChange = onMetricChange,
+                                onRangeChange = onRangeChange,
+                                onSeeAll = onSeeAll
+                            )
+                        } else {
+                            StatisticsCompactContent(
+                                state = state,
+                                filterState = requestedState,
+                                navigator = navigator,
+                                statsTokens = statsTokens,
+                                scaffoldTokens = scaffoldTokens,
+                                onEntityChange = onEntityChange,
+                                onMetricChange = onMetricChange,
+                                onRangeChange = onRangeChange,
+                                onSeeAll = onSeeAll
+                            )
+                        }
+                        AnalyticsRefreshIndicator(requestedState.isUpdating)
                     }
                 }
             }
@@ -130,12 +140,14 @@ class StatisticsScreen : Screen {
     @Composable
     private fun StatisticsExpandedContent(
         state: StatisticsState,
+        filterState: StatisticsState,
         navigator: Navigator,
         statsTokens: StatisticsScreenTokens,
         scaffoldTokens: AdaptiveScaffoldTokens,
         onEntityChange: (StatEntityType) -> Unit,
         onMetricChange: (StatMetric) -> Unit,
-        onRangeChange: (StatRange, Int?, Int?) -> Unit
+        onRangeChange: (StatRange, Int?, Int?) -> Unit,
+        onSeeAll: () -> Unit
     ) {
         Row(
             modifier = Modifier.fillMaxSize(),
@@ -148,7 +160,7 @@ class StatisticsScreen : Screen {
                     .fillMaxHeight()
                     .padding(16.dp),
             ) {
-                StatisticsHeroColumn(state = state)
+                Box(Modifier.analyticsUpdating(filterState.isUpdating)) { StatisticsHeroColumn(state = state) }
             }
             HorizontalDivider(
                 modifier = Modifier
@@ -169,7 +181,7 @@ class StatisticsScreen : Screen {
                 ) {
                     item {
                         StatisticsFilterPanel(
-                            state = state,
+                            state = filterState,
                             onEntityChange = onEntityChange,
                             onMetricChange = onMetricChange,
                             onRangeChange = onRangeChange
@@ -177,34 +189,41 @@ class StatisticsScreen : Screen {
                     }
 
                     item {
-                        Text(
-                            text = "${state.rows.size} results",
-                            color = Color.Gray,
-                            fontSize = 13.sp
-                        )
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = if (state.rows.size == 100) "Top 100" else "${state.rows.size} results",
+                                color = Color.Gray,
+                                fontSize = 13.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (state.rows.isNotEmpty()) TextButton(onClick = onSeeAll,
+                                enabled = !filterState.isUpdating) { Text("See all and search") }
+                        }
                     }
 
-                    itemsIndexed(state.rows) { index, row ->
-                        StatisticsResultCard(
-                            row = row,
-                            index = index,
-                            metric = state.metric,
-                            rows = state.rows,
-                            avatarSize = 52.dp,
-                            maxBarWidth = 420.dp,
-                            onClick = {
-                                navigator.push(
-                                    MovieCollectionScreen(
-                                        type = CollectionType.BY_ENTITY,
-                                        entityType = state.entityType.toCollectionEntityType(),
-                                        entityName = row.name,
-                                        range = state.range,
-                                        year = state.selectedYear,
-                                        month = state.selectedMonth
+                    itemsIndexed(state.rows, key = { _, row -> "${state.entityType}:${row.name}" }, contentType = { _, _ -> "statistic" }) { index, row ->
+                        Box(Modifier.analyticsUpdating(filterState.isUpdating)) {
+                            StatisticsResultCard(
+                                row = row,
+                                index = index,
+                                metric = state.metric,
+                                rows = state.rows,
+                                avatarSize = 52.dp,
+                                maxBarWidth = 420.dp,
+                                onClick = {
+                                    navigator.push(
+                                        MovieCollectionScreen(
+                                            type = CollectionType.BY_ENTITY,
+                                            entityType = state.entityType.toCollectionEntityType(),
+                                            entityName = row.name,
+                                            range = state.range,
+                                            year = state.selectedYear,
+                                            month = state.selectedMonth
+                                        )
                                     )
-                                )
-                            }
-                        )
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -214,12 +233,14 @@ class StatisticsScreen : Screen {
     @Composable
     private fun StatisticsCompactContent(
         state: StatisticsState,
+        filterState: StatisticsState,
         navigator: Navigator,
         statsTokens: StatisticsScreenTokens,
         scaffoldTokens: AdaptiveScaffoldTokens,
         onEntityChange: (StatEntityType) -> Unit,
         onMetricChange: (StatMetric) -> Unit,
-        onRangeChange: (StatRange, Int?, Int?) -> Unit
+        onRangeChange: (StatRange, Int?, Int?) -> Unit,
+        onSeeAll: () -> Unit
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -230,39 +251,54 @@ class StatisticsScreen : Screen {
             verticalArrangement = Arrangement.spacedBy(scaffoldTokens.sectionSpacing)
         ) {
             item {
-                StatisticsHeroRow(state = state)
+                Box(Modifier.analyticsUpdating(filterState.isUpdating)) { StatisticsHeroRow(state = state) }
             }
 
             item {
                 StatisticsFilterPanel(
-                    state = state,
+                    state = filterState,
                     onEntityChange = onEntityChange,
                     onMetricChange = onMetricChange,
                     onRangeChange = onRangeChange
                 )
             }
 
-            itemsIndexed(state.rows) { index, row ->
-                StatisticsResultCard(
-                    row = row,
-                    index = index,
-                    metric = state.metric,
-                    rows = state.rows,
-                    avatarSize = 40.dp,
-                    maxBarWidth = 420.dp,
-                    onClick = {
-                        navigator.push(
-                            MovieCollectionScreen(
-                                type = CollectionType.BY_ENTITY,
-                                entityType = state.entityType.toCollectionEntityType(),
-                                entityName = row.name,
-                                range = state.range,
-                                year = state.selectedYear,
-                                month = state.selectedMonth
+            item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = if (state.rows.size == 100) "Top 100" else "${state.rows.size} results",
+                        color = Color.Gray,
+                        fontSize = 13.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (state.rows.isNotEmpty()) TextButton(onClick = onSeeAll,
+                        enabled = !filterState.isUpdating) { Text("See all and search") }
+                }
+            }
+
+            itemsIndexed(state.rows, key = { _, row -> "${state.entityType}:${row.name}" }, contentType = { _, _ -> "statistic" }) { index, row ->
+                Box(Modifier.analyticsUpdating(filterState.isUpdating)) {
+                    StatisticsResultCard(
+                        row = row,
+                        index = index,
+                        metric = state.metric,
+                        rows = state.rows,
+                        avatarSize = 40.dp,
+                        maxBarWidth = 420.dp,
+                        onClick = {
+                            navigator.push(
+                                MovieCollectionScreen(
+                                    type = CollectionType.BY_ENTITY,
+                                    entityType = state.entityType.toCollectionEntityType(),
+                                    entityName = row.name,
+                                    range = state.range,
+                                    year = state.selectedYear,
+                                    month = state.selectedMonth
+                                )
                             )
-                        )
-                    }
-                )
+                        }
+                    )
+                }
             }
         }
     }

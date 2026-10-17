@@ -43,6 +43,7 @@ import com.martonegyed.presentation.screens.moviePicker.MoviePickerScreenModel
 import com.martonegyed.presentation.screens.movies.MovieCollectionScreenModel
 import com.martonegyed.presentation.screens.randompicker.RandomPickerScreenModel
 import com.martonegyed.presentation.screens.statistics.StatisticsScreenModel
+import com.martonegyed.presentation.screens.statistics.FullStatisticsScreenModel
 import com.martonegyed.presentation.screens.yearinreview.YearInReviewScreenModel
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
@@ -50,6 +51,8 @@ import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
 import org.koin.dsl.module
+import org.koin.dsl.onClose
+import com.martonegyed.presentation.analytics.AnalyticsResultCache
 import kotlin.time.ExperimentalTime
 
 @OptIn(ExperimentalTime::class)
@@ -78,7 +81,9 @@ val appModule = module {
         val suggestions = get<TmdbMatchReviewRepository>()
         DataSyncManager(get(), get(), metadataWriter = get(), onUnmatched = suggestions::prepareSuggestions)
     }
-    single<AnalyticsRepository> { SqlDelightAnalyticsRepository(get()) }
+    single { SqlDelightAnalyticsRepository(get()) }.onClose { it?.close() }
+    single<AnalyticsRepository> { get<SqlDelightAnalyticsRepository>() }
+    single { AnalyticsResultCache() }
     single<ImportRepository> { LocalImportRepository(get(), get(), get()) }
     single<TmdbMatchReviewRepository> { LocalTmdbMatchReviewRepository(get(), get(), get()) }
     single<MovieSearchRepository> { LocalMovieSearchRepository(get(), get(), get()) }
@@ -102,11 +107,12 @@ val appModule = module {
     factory { MovieSearchScreenModel(get()) }
     factory { MovieCollectionScreenModel(get()) }
     factory { MovieDetailScreenModel(get(), get()) }
-    factory { StatisticsScreenModel(get()) }
-    factory { InsightsScreenModel(get()) }
+    factory { StatisticsScreenModel(get(), resultCache = get()) }
+    factory { FullStatisticsScreenModel(get()) }
+    factory { InsightsScreenModel(get(), resultCache = get()) }
     factory { CalendarScreenModel(get()) }
     factory { CollabSearchScreenModel(get()) }
-    factory { YearInReviewScreenModel(get()) }
+    factory { YearInReviewScreenModel(get(), resultCache = get()) }
     factory { RandomPickerScreenModel(get()) }
     factory { MoviePickerScreenModel(get()) }
     factory { (request: MoviePickerRequest) ->

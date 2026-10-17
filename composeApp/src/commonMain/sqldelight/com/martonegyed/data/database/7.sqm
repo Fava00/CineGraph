@@ -1,0 +1,1 @@
+CREATE INDEX IF NOT EXISTS idx_movie_name_year ON MovieEntity(name, year);

@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.martonegyed.presentation.analytics.StatRange
+import com.martonegyed.presentation.components.common.SkeletonLayout
 import com.martonegyed.presentation.components.common.SkeletonCard
 import com.martonegyed.presentation.screens.statistics.StatEntityType
 import com.martonegyed.presentation.screens.statistics.StatMetric
@@ -249,7 +250,7 @@ fun RangeFilterRow(
 
 @Composable
 fun RangeFilterSkeleton(compact: Boolean) {
-    SkeletonCard(height = if (compact) 96.dp else 64.dp)
+    SkeletonCard(height = 64.dp, layout = SkeletonLayout.FILTER)
 }
 
 @Composable

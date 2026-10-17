@@ -11,8 +11,6 @@ import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.runtime.Composable
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.martonegyed.core.util.revenueFormater
@@ -59,7 +57,6 @@ fun StatisticsHeroColumn(
             label = "Revenue",
 
             )
-        ViewingSummary(state)
     }
 }
 
@@ -95,19 +92,5 @@ fun StatisticsHeroRow(state: StatisticsState) {
                 label = "Revenue"
             )
         }
-        ViewingSummary(state)
     }
-}
-
-@Composable
-private fun ViewingSummary(state: StatisticsState) {
-    Text(
-        buildString {
-            append("${state.totalViewings} viewings")
-            if (state.undatedViewings > 0) append(" | ${state.undatedViewings} with unknown dates")
-            if (state.unknownRuntimeViewings > 0) append("\nWatch time excludes ${state.unknownRuntimeViewings} viewings with unknown runtime.")
-        },
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
 }

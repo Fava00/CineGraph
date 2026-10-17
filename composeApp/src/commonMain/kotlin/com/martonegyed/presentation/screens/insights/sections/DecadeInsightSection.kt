@@ -27,6 +27,7 @@ import cafe.adriel.voyager.navigator.Navigator
 import com.martonegyed.presentation.analytics.StatRange
 import com.martonegyed.presentation.components.common.DonutChart
 import com.martonegyed.presentation.components.common.DonutChartItem
+import com.martonegyed.presentation.components.common.SkeletonLayout
 import com.martonegyed.presentation.components.common.SkeletonCard
 import com.martonegyed.presentation.components.insights.DecadeLegendRow
 import com.martonegyed.presentation.components.common.cards.SectionCard
@@ -280,7 +281,7 @@ fun DecadeInsightSection(
 fun DecadeSectionSkeleton() {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SkeletonCard(height = 84.dp)
-        SkeletonCard(height = 260.dp)
+        SkeletonCard(height = 260.dp, layout = SkeletonLayout.CHART)
         SkeletonCard(height = 120.dp)
     }
 }
