@@ -5,6 +5,10 @@ import cafe.adriel.voyager.core.model.screenModelScope
 import com.martonegyed.domain.repository.AnalyticsRepository
 import com.martonegyed.domain.model.Movie
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -62,7 +66,8 @@ private data class DateParts(
 )
 
 class CalendarScreenModel(
-    private val repository: AnalyticsRepository
+    private val repository: AnalyticsRepository,
+    private val calculationDispatcher: CoroutineDispatcher = Dispatchers.Default
 ) : ScreenModel {
 
     private val _state = MutableStateFlow(CinemaCalendarState())
@@ -70,6 +75,8 @@ class CalendarScreenModel(
 
     private var dbJob: Job? = null
     private var allWatchedMovies: List<CalendarMovieItem> = emptyList()
+    private var moviesByMonth: Map<String, List<CalendarMovieItem>> = emptyMap()
+    private var moviesByDate: Map<String, List<CalendarMovieItem>> = emptyMap()
     private var monthInitialized = false
 
     init {
@@ -109,12 +116,19 @@ class CalendarScreenModel(
         dbJob?.cancel()
 
         dbJob = screenModelScope.launch {
-            repository.observeSnapshots()
-                .collect { snapshot ->
-                    allWatchedMovies = snapshot.viewings.map { row ->
-                        CalendarMovieItem(row.id, row.name, row.year, row.posterPath, row.tmdbId,
-                            row.letterboxdUri, row.imdbId, row.rating, row.watchedDate)
-                    }.sortedByDescending { it.watchedDate.orEmpty() }
+            repository.observeCalendarViewings()
+                .collectLatest { viewings ->
+                    val indexed = withContext(calculationDispatcher) {
+                        val movies = viewings.filter { it.watchedDate != null }.map { row ->
+                            CalendarMovieItem(row.id, row.name, row.year, row.posterPath, row.tmdbId,
+                                row.letterboxdUri, row.imdbId, row.rating, row.watchedDate)
+                        }.sortedByDescending { it.watchedDate.orEmpty() }
+                        Triple(movies, movies.groupBy { it.watchedDate.orEmpty().take(7) },
+                            movies.groupBy { it.watchedDate.orEmpty() })
+                    }
+                    allWatchedMovies = indexed.first
+                    moviesByMonth = indexed.second
+                    moviesByDate = indexed.third
 
                     if (!monthInitialized) {
                         initializeMonthFromLatestWatch()
@@ -146,11 +160,7 @@ class CalendarScreenModel(
         val month = current.currentMonth
         val monthPrefix = "${year.toString().padStart(4, '0')}-${month.toString().padStart(2, '0')}-"
 
-        val monthMovies = allWatchedMovies
-            .filter { it.watchedDate?.startsWith(monthPrefix) == true }
-            .sortedByDescending { it.watchedDate.orEmpty() }
-
-        val moviesByDate = monthMovies.groupBy { it.watchedDate.orEmpty() }
+        val monthMovies = moviesByMonth[monthPrefix.dropLast(1)].orEmpty()
 
         val currentSelectionIsInVisibleMonth =
             current.selectedDateKey?.startsWith(monthPrefix) == true
@@ -159,7 +169,7 @@ class CalendarScreenModel(
             keepSelection && currentSelectionIsInVisibleMonth -> current.selectedDateKey
             current.selectedDateKey != null && currentSelectionIsInVisibleMonth -> current.selectedDateKey
             monthMovies.isNotEmpty() -> monthMovies.first().watchedDate
-            else -> "${year.toString().padStart(4, '0')}-${month.toString().padStart(2, '0')}-1"
+            else -> "${year.toString().padStart(4, '0')}-${month.toString().padStart(2, '0')}-01"
         }
 
         val days = buildMonthGrid(

@@ -26,14 +26,14 @@ import com.martonegyed.presentation.components.statistics.RangeFilterRow
 import com.martonegyed.presentation.components.statistics.RangeFilterSkeleton
 import com.martonegyed.presentation.screens.insights.sections.DecadeInsightSection
 import com.martonegyed.presentation.screens.insights.sections.DecadeSectionSkeleton
-import com.martonegyed.presentation.screens.insights.sections.DuosInsightSection
-import com.martonegyed.presentation.screens.insights.sections.DuosSectionSkeleton
+import com.martonegyed.presentation.screens.insights.sections.duosInsightItems
 import com.martonegyed.presentation.screens.insights.sections.HabitsInsightSection
 import com.martonegyed.presentation.screens.insights.sections.HabitsSectionSkeleton
 import com.martonegyed.presentation.screens.insights.sections.MapInsightSection
 import com.martonegyed.presentation.screens.insights.sections.MapSectionSkeleton
 import com.martonegyed.presentation.screens.insights.sections.RatingsInsightSection
 import com.martonegyed.presentation.screens.insights.sections.RatingsSectionSkeleton
+import com.martonegyed.presentation.components.analytics.*
 import kotlinx.coroutines.launch
 
 enum class InsightMode(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
@@ -79,7 +79,10 @@ class InsightsScreen : Screen {
         val screenModel = koinScreenModel<InsightsScreenModel>()
         val uiState by screenModel.state.collectAsState()
 
-        var rangeExpanded by remember { mutableStateOf(false) }
+        val content = rememberAnalyticsResult(uiState, !uiState.isInitialLoading && !uiState.isSectionLoading)
+            ?.takeIf { it.selectedMode == uiState.selectedMode }
+        val showPlaceholder = content == null
+        val rendered = content ?: uiState
 
         ModalNavigationDrawer(
             drawerState = drawerState,
@@ -163,78 +166,69 @@ class InsightsScreen : Screen {
                                 }
                             }
 
-                            item {
-                                when (uiState.selectedMode) {
-                                    InsightMode.RATINGS -> {
-                                        if (uiState.isSectionLoading) {
-                                            RatingsSectionSkeleton()
-                                        } else {
-                                            RatingsInsightSection(
-                                                distribution = uiState.ratingDistribution,
-                                                compact = adaptive.window.isCompact,
-                                                medium = adaptive.window.isMedium,
-                                                selectedRange = uiState.selectedRange,
-                                                selectedYear = uiState.selectedYear,
-                                                selectedMonth = uiState.selectedMonth,
-                                                navigator = navigator
-                                            )
+                            if (uiState.selectedMode == InsightMode.DUOS) {
+                                duosInsightItems(uiState, content, navigator, screenModel::setDuoType)
+                            } else item(key = "insight-${uiState.selectedMode}") {
+                                Box(Modifier.analyticsUpdating(!showPlaceholder && uiState.isSectionLoading)) {
+                                    when (uiState.selectedMode) {
+                                        InsightMode.RATINGS -> {
+                                            if (showPlaceholder) {
+                                                RatingsSectionSkeleton()
+                                            } else {
+                                                RatingsInsightSection(
+                                                    distribution = rendered.ratingDistribution,
+                                                    compact = adaptive.window.isCompact,
+                                                    medium = adaptive.window.isMedium,
+                                                    selectedRange = rendered.selectedRange,
+                                                    selectedYear = rendered.selectedYear,
+                                                    selectedMonth = rendered.selectedMonth,
+                                                    navigator = navigator
+                                                )
+                                            }
                                         }
-                                    }
 
-                                    InsightMode.DUOS -> {
-                                        if (uiState.isSectionLoading) {
-                                            DuosSectionSkeleton()
-                                        } else {
-                                            DuosInsightSection(
-                                                rows = uiState.topDuos,
-                                                selectedDuoType = uiState.selectedDuoType,
-                                                selectedRange = uiState.selectedRange,
-                                                selectedYear = uiState.selectedYear,
-                                                selectedMonth = uiState.selectedMonth,
-                                                navigator = navigator,
-                                                onDuoTypeSelect = { screenModel.setDuoType(it) }
-                                            )
+                                        InsightMode.DUOS -> Unit
+
+                                        InsightMode.DECADE -> {
+                                            if (showPlaceholder) {
+                                                DecadeSectionSkeleton()
+                                            } else {
+                                                DecadeInsightSection(
+                                                    buckets = rendered.decadeBuckets,
+                                                    navigator = navigator,
+                                                    selectedRange = rendered.selectedRange,
+                                                    selectedYear = rendered.selectedYear,
+                                                    selectedMonth = rendered.selectedMonth,
+                                                )
+                                            }
                                         }
-                                    }
 
-                                    InsightMode.DECADE -> {
-                                        if (uiState.isSectionLoading) {
-                                            DecadeSectionSkeleton()
-                                        } else {
-                                            DecadeInsightSection(
-                                                buckets = uiState.decadeBuckets,
-                                                navigator = navigator,
-                                                selectedRange = uiState.selectedRange,
-                                                selectedYear = uiState.selectedYear,
-                                                selectedMonth = uiState.selectedMonth,
-                                            )
+                                        InsightMode.HABITS -> {
+                                            if (showPlaceholder) {
+                                                HabitsSectionSkeleton()
+                                            } else {
+                                                HabitsInsightSection(summary = rendered.habitsSummary)
+                                            }
                                         }
-                                    }
 
-                                    InsightMode.HABITS -> {
-                                        if (uiState.isSectionLoading) {
-                                            HabitsSectionSkeleton()
-                                        } else {
-                                            HabitsInsightSection(summary = uiState.habitsSummary)
-                                        }
-                                    }
-
-                                    InsightMode.MAP -> {
-                                        if (uiState.isSectionLoading) {
-                                            MapSectionSkeleton()
-                                        } else {
-                                            MapInsightSection(
-                                                rows = uiState.mapCountries,
-                                                navigator = navigator,
-                                                range = uiState.selectedRange,
-                                                year = uiState.selectedYear,
-                                                month = uiState.selectedMonth
-                                            )
+                                        InsightMode.MAP -> {
+                                            if (showPlaceholder) {
+                                                MapSectionSkeleton()
+                                            } else {
+                                                MapInsightSection(
+                                                    rows = rendered.mapCountries,
+                                                    navigator = navigator,
+                                                    range = rendered.selectedRange,
+                                                    year = rendered.selectedYear,
+                                                    month = rendered.selectedMonth
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
+                        AnalyticsRefreshIndicator(!showPlaceholder && uiState.isSectionLoading)
                     }
                 }
             }

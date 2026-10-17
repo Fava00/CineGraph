@@ -13,7 +13,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import com.martonegyed.domain.model.AnalyticsSnapshot
+import com.martonegyed.presentation.analytics.AnalyticsResultCache
+import com.martonegyed.presentation.analytics.AnalyticsPeriod
+import com.martonegyed.presentation.analytics.AnalyticsCacheKey
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -32,6 +40,7 @@ typealias EntityRow = AnalyticsSharedModels.AnalyticsEntityRow
 
 data class StatisticsState(
     val isLoading: Boolean = true,
+    val isUpdating: Boolean = false,
 
     val totalMovies: Int = 0,
     val totalViewings: Int = 0,
@@ -53,233 +62,158 @@ data class StatisticsState(
 )
 
 object StatisticsCache {
-    var sourceMovies: List<Movie>? = null
     var lastState: StatisticsState? = null
-    var rowsCache: MutableMap<String, Map<StatEntityType, List<EntityRow>>> = mutableMapOf()
+}
+
+private data class StatisticsPeriod(val range: StatRange, val year: Int?, val month: Int?) : AnalyticsCacheKey<StatisticsPeriodData> {
+    override fun dependencies(source: AnalyticsSnapshot): Any = AnalyticsPeriod(range, year, month).movies(source)
+}
+private data class StatisticsPeriodData(val movies: List<Movie>, val summary: StatisticsState)
+private data class StatisticsRows(val period: StatisticsPeriod, val type: StatEntityType) : AnalyticsCacheKey<AnalyticsEntityAggregator.Rankings> {
+    override fun dependencies(source: AnalyticsSnapshot): Any {
+        val selected = AnalyticsPeriod(period.range, period.year, period.month)
+        return when (type) {
+            StatEntityType.ACTORS -> selected.entities(source) { it.actors }
+            StatEntityType.DIRECTORS -> selected.entities(source) { it.directors }
+            StatEntityType.GENRES -> selected.entities(source) { it.genres }
+            StatEntityType.STUDIOS -> selected.entities(source) { it.studios }
+            StatEntityType.COUNTRIES -> selected.entities(source) { it.productionCountries }
+        }
+    }
 }
 
 class StatisticsScreenModel(
     private val analyticsRepository: AnalyticsRepository,
-    private val calculationDispatcher: CoroutineDispatcher = Dispatchers.Default
+    private val calculationDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val resultCache: AnalyticsResultCache = AnalyticsResultCache()
 ) : ScreenModel {
-
     private val _state = MutableStateFlow(StatisticsState())
     val state = _state.asStateFlow()
-
-    private var allWatchedMovies: List<Movie> = emptyList()
-    private var rowsCache = mutableMapOf<String, Map<StatEntityType, List<EntityRow>>>()
-
+    private var snapshot: AnalyticsSnapshot? = null
+    private var observationJob: Job? = null
+    private var calculationJob: Job? = null
+    private val calculationMutex = Mutex()
 
     init {
-        val cachedState = StatisticsCache.lastState
-        if (cachedState != null) _state.value = cachedState.copy(isLoading = true)
-        loadStatistics()
-    }
-
-    private fun loadStatistics() {
-        screenModelScope.launch {
-            _state.value = _state.value.copy(isLoading = true)
-
-            analyticsRepository.observeSnapshots().collectLatest { snapshot ->
-                allWatchedMovies = snapshot.viewings
-                _state.value = _state.value.copy(availableYears = snapshot.availableYears,
-                    availableMonthsByYear = snapshot.availableMonthsByYear)
-                rowsCache.clear()
-                var input: StatisticsState
-                var finalState: StatisticsState
-                do {
-                    input = _state.value
-                    finalState = withContext(calculationDispatcher) {
-                        compute(
-                            movies = snapshot.viewings,
-                            state = input,
-                            availableYears = snapshot.availableYears,
-                            availableMonthsByYear = snapshot.availableMonthsByYear
-                        ).copy(isLoading = false)
-                    }
-                } while (_state.value !== input)
-                _state.value = finalState
-                cacheState()
+        StatisticsCache.lastState?.let { _state.value = it.copy(isLoading = true) }
+        observationJob = screenModelScope.launch {
+            analyticsRepository.observeSnapshots().collect { source ->
+                snapshot = source
+                _state.value = _state.value.copy(availableYears = source.availableYears,
+                    availableMonthsByYear = source.availableMonthsByYear)
+                recalculate()
             }
         }
     }
 
+    override fun onDispose() {
+        observationJob?.cancel()
+        observationJob = null
+        calculationJob?.cancel()
+        calculationJob = null
+        snapshot = null
+    }
+
     fun setEntityType(type: StatEntityType) {
-        val newState = _state.value.copy(entityType = type)
-        val finalState = compute(
-            movies = allWatchedMovies,
-            state = newState,
-            availableYears = newState.availableYears,
-            availableMonthsByYear = newState.availableMonthsByYear
-        )
-        _state.value = finalState
-        cacheState()
+        if (_state.value.entityType == type) return
+        _state.value = _state.value.copy(entityType = type)
+        recalculate()
     }
 
     fun setMetric(metric: StatMetric) {
-        val newState = _state.value.copy(metric = metric)
-
-        val finalState = compute(
-            movies = allWatchedMovies,
-            state = newState,
-            availableYears = newState.availableYears,
-            availableMonthsByYear = newState.availableMonthsByYear
-        )
-        _state.value = finalState
-        cacheState()
+        if (_state.value.metric == metric) return
+        _state.value = _state.value.copy(metric = metric)
+        recalculate()
     }
 
     fun setRange(range: StatRange, year: Int? = null, month: Int? = null) {
-        val newState = _state.value.copy(
-            range = range,
-            selectedYear = year,
-            selectedMonth = month
-        )
-        val finalState = compute(
-            movies = allWatchedMovies,
-            state = newState,
-            availableYears = newState.availableYears,
-            availableMonthsByYear = newState.availableMonthsByYear
-        )
-        _state.value = finalState
-        cacheState()
+        _state.value = _state.value.copy(range = range, selectedYear = year, selectedMonth = month)
+        recalculate()
     }
 
-    private fun compute(
-        movies: List<Movie>,
-        state: StatisticsState,
-        availableYears: List<Int>,
-        availableMonthsByYear: Map<Int, List<Int>>
-    ): StatisticsState {
-        val (normalizedRange, normalizedYear, normalizedMonth) =
-            AnalyticsFilters.normalizeRangeSelection(
-                range = state.range,
-                selectedYear = state.selectedYear,
-                selectedMonth = state.selectedMonth,
-                availableYears = availableYears,
-                availableMonthsByYear = availableMonthsByYear
-            )
+    private fun recalculate() {
+        val source = snapshot ?: return
+        val input = _state.value
+        _state.value = input.copy(isUpdating = !input.isLoading)
+        calculationJob?.cancel()
+        calculationJob = screenModelScope.launch {
+            val result = calculationMutex.withLock {
+                withContext(calculationDispatcher) { compute(source, input) }
+            }
+            _state.value = result
+            StatisticsCache.lastState = result
+        }
+    }
 
-        val normalizedState = state.copy(
-            range = normalizedRange,
-            selectedYear = normalizedYear,
-            selectedMonth = if (normalizedRange == StatRange.MONTH) normalizedMonth else null,
-            availableYears = availableYears,
-            availableMonthsByYear = availableMonthsByYear
-        )
-
-        val filtered = AnalyticsFilters.filterMoviesByRange(
-            movies = movies,
-            range = normalizedRange,
-            selectedYear = normalizedYear,
-            selectedMonth = normalizedMonth
-        )
-
-        if (filtered.isEmpty()) {
-            return normalizedState.copy(
+    private suspend fun compute(source: AnalyticsSnapshot, input: StatisticsState): StatisticsState {
+        val (range, year, month) = AnalyticsFilters.normalizeRangeSelection(input.range,
+            input.selectedYear, input.selectedMonth, source.availableYears, source.availableMonthsByYear)
+        val period = StatisticsPeriod(range, year, if (range == StatRange.MONTH) month else null)
+        val data = resultCache.getOrCompute(source, period) {
+            val filtered = AnalyticsFilters.filterMoviesByRange(source.viewings, range, year, month)
+            currentCoroutineContext().ensureActive()
+            val uniqueMovies = filtered.distinctBy { it.id }
+            val ratings = uniqueMovies.mapNotNull { it.rating }
+            StatisticsPeriodData(filtered, StatisticsState(
                 isLoading = false,
-                totalMovies = 0,
-                totalViewings = 0,
-                undatedViewings = 0,
-                unknownRuntimeViewings = 0,
-                totalHours = 0.0,
-                averageRating = 0.0,
-                totalRevenue = 0L,
-                rows = emptyList()
-            )
+                totalMovies = uniqueMovies.size,
+                totalViewings = filtered.size,
+                undatedViewings = filtered.count { it.watchedDate == null },
+                unknownRuntimeViewings = filtered.count { (it.runtimeMinutes ?: 0) <= 0 },
+                totalHours = filtered.sumOf { (it.runtimeMinutes ?: 0).coerceAtLeast(0) } / 60.0,
+                averageRating = if (ratings.isEmpty()) 0.0 else ratings.average(),
+                totalRevenue = uniqueMovies.sumOf { it.revenue ?: 0L }
+            ))
         }
-
-        val totalMinutes = filtered.sumOf { (it.runtimeMinutes ?: 0).coerceAtLeast(0) }
-        val uniqueMovies = filtered.distinctBy { it.id }
-        val ratings = uniqueMovies.mapNotNull { it.rating }
-        val averageRating = if (ratings.isNotEmpty()) ratings.average() else 0.0
-        val totalRevenue = uniqueMovies.sumOf { it.revenue ?: 0L }
-
-        val baseRows = getBaseRows(filtered, normalizedState)
-
-        val metricFiltered = when (normalizedState.metric) {
-            StatMetric.COUNT -> baseRows
-            StatMetric.AVG_RATING -> baseRows.filter { it.count >= 3 && it.avgRating != null }
-            StatMetric.WATCH_TIME -> baseRows
-            StatMetric.REVENUE -> baseRows
+        val normalized = data.summary.copy(entityType = input.entityType, metric = input.metric,
+            range = range, selectedYear = year, selectedMonth = period.month,
+            availableYears = source.availableYears, availableMonthsByYear = source.availableMonthsByYear)
+        val baseRows = resultCache.getOrCompute(source, StatisticsRows(period, input.entityType)) {
+            getBaseRows(data.movies, normalized)
         }
-
-        val sortedRows = when (normalizedState.metric) {
-            StatMetric.COUNT -> metricFiltered.sortedByDescending { it.count }
-
-            StatMetric.AVG_RATING -> metricFiltered.sortedWith(
-                compareByDescending<EntityRow> { it.avgRating ?: Double.NEGATIVE_INFINITY }
-                    .thenByDescending { it.count }
-                    .thenBy { it.name }
-            )
-
-            StatMetric.WATCH_TIME -> metricFiltered.sortedWith(
-                compareByDescending<EntityRow> { it.totalMinutes }
-                    .thenByDescending { it.count }
-                    .thenBy { it.name }
-            )
-
-            StatMetric.REVENUE -> metricFiltered.sortedWith(
-                compareByDescending<EntityRow> { it.totalRevenue }
-                    .thenByDescending { it.count }
-                    .thenBy { it.name }
-            )
-        }.take(100)
-
-        return normalizedState.copy(
-            isLoading = false,
-            totalMovies = uniqueMovies.size,
-            totalViewings = filtered.size,
-            undatedViewings = filtered.count { it.watchedDate == null },
-            unknownRuntimeViewings = filtered.count { (it.runtimeMinutes ?: 0) <= 0 },
-            totalHours = totalMinutes / 60.0,
-            averageRating = averageRating,
-            totalRevenue = totalRevenue,
-            rows = sortedRows
-        )
+        currentCoroutineContext().ensureActive()
+        return normalized.copy(rows = baseRows[AnalyticsSharedModels.AnalyticsEntityMetric.valueOf(input.metric.name)])
     }
 
-    private fun rangeKey(state: StatisticsState): String {
-        return when (state.range) {
-            StatRange.ALL_TIME -> "all"
-            StatRange.YEAR -> "year:${state.selectedYear ?: 0}"
-            StatRange.MONTH -> "month:${state.selectedYear ?: 0}-${state.selectedMonth ?: 0}"
-        }
-    }
-
-    private fun getBaseRows(
+    private suspend fun getBaseRows(
         filtered: List<Movie>,
         state: StatisticsState
-    ): List<EntityRow> {
+    ): AnalyticsEntityAggregator.Rankings {
+        currentCoroutineContext().ensureActive()
         val rows = when (state.entityType) {
-            StatEntityType.DIRECTORS -> AnalyticsEntityAggregator.aggregate(
+            StatEntityType.DIRECTORS -> AnalyticsEntityAggregator.rankings(
                 movies = filtered,
+                minimumRatedCount = 3,
                 selector = { movie -> movie.directors },
                 nameOf = { person -> person.name },
                 photoOf = { person -> person.profilePath }
             )
 
-            StatEntityType.ACTORS -> AnalyticsEntityAggregator.aggregate(
+            StatEntityType.ACTORS -> AnalyticsEntityAggregator.rankings(
                 movies = filtered,
+                minimumRatedCount = 3,
                 selector = { movie -> movie.actors ?: emptyList() },
                 nameOf = { person -> person.name },
                 photoOf = { person -> person.profilePath }
             )
 
-            StatEntityType.GENRES -> AnalyticsEntityAggregator.aggregate(
+            StatEntityType.GENRES -> AnalyticsEntityAggregator.rankings(
                 movies = filtered,
+                minimumRatedCount = 3,
                 selector = { movie -> movie.genres ?: emptyList() },
                 nameOf = { value -> value }
             )
 
-            StatEntityType.STUDIOS -> AnalyticsEntityAggregator.aggregate(
+            StatEntityType.STUDIOS -> AnalyticsEntityAggregator.rankings(
                 movies = filtered,
+                minimumRatedCount = 3,
                 selector = { movie -> movie.studios ?: emptyList() },
                 nameOf = { value -> value }
             )
 
-            StatEntityType.COUNTRIES -> AnalyticsEntityAggregator.aggregate(
+            StatEntityType.COUNTRIES -> AnalyticsEntityAggregator.rankings(
                 movies = filtered,
+                minimumRatedCount = 3,
                 selector = { movie -> movie.productionCountries ?: emptyList() },
                 nameOf = { value -> value }
             )
@@ -288,9 +222,4 @@ class StatisticsScreenModel(
         return rows
     }
 
-    private fun cacheState() {
-        StatisticsCache.sourceMovies = allWatchedMovies
-        StatisticsCache.lastState = _state.value
-        StatisticsCache.rowsCache = rowsCache.toMutableMap()
-    }
 }

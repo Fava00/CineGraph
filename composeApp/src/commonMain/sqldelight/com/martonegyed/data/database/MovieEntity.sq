@@ -172,6 +172,8 @@ LEFT JOIN LibraryMovieEntity l ON l.movieId = m.id;
 -- Indexes for performance-critical queries
 -- =============================================================================
 
+CREATE INDEX IF NOT EXISTS idx_movie_name_year ON MovieEntity(name, year);
+
 CREATE INDEX IF NOT EXISTS idx_librarymovie_iswatched
 ON LibraryMovieEntity(isWatched);
 
@@ -224,6 +226,9 @@ INSERT INTO MovieLogEntity(movieId, watchedDate, loggedDate, rating, review, isR
 VALUES (:movieId, :watchedDate, :loggedDate, :rating, :review, :isRewatch, :sourceType,
     NULL,
     strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+
+getLastInsertedMovieLog:
+SELECT * FROM MovieLogEntity WHERE id = last_insert_rowid();
 
 getLogByMovieAndDate:
 SELECT * FROM MovieLogEntity
@@ -418,11 +423,19 @@ FROM DiscoveryIgnoredEntity
 ORDER BY createdAt DESC;
 
 getMovieByUniqueData:
-SELECT * FROM MovieWithLibraryState AS MovieEntity
-WHERE (letterboxdUri IS NOT NULL AND letterboxdUri = :uri)
-   OR (imdbId IS NOT NULL AND imdbId = :imdb)
-   OR (name = :name AND year = :year)
-LIMIT 1;
+SELECT m.id, COALESCE(l.isWatched, 0) AS isWatched,
+    COALESCE(l.inWatchlist, 0) AS inWatchlist, l.addedDate
+FROM MovieEntity m
+LEFT JOIN LibraryMovieEntity l ON l.movieId = m.id
+WHERE m.id = (
+    SELECT MIN(id) FROM (
+        SELECT id FROM MovieEntity WHERE letterboxdUri IS NOT NULL AND letterboxdUri = :uri
+        UNION ALL
+        SELECT id FROM MovieEntity WHERE imdbId IS NOT NULL AND imdbId = :imdb
+        UNION ALL
+        SELECT id FROM MovieEntity WHERE name = :name AND year = :year
+    )
+);
 
 getMovieIdByTmdbId:
 SELECT id
@@ -1068,6 +1081,8 @@ INSERT INTO ListEntry (listId, movieId)
 VALUES (:listId, :movieId);
 
 clearForBackupRestore {
+    DELETE FROM AnalyticsMovieChange WHERE movieId IS NULL;
+    INSERT INTO AnalyticsMovieChange(movieId) VALUES (NULL);
     DELETE FROM ListEntry;
     DELETE FROM CustomList;
     DELETE FROM MovieLogEntity;
@@ -1172,3 +1187,67 @@ ORDER BY log.movieId, log.watchedDate IS NULL, log.watchedDate, log.stableId;
 
 setLogCreationTime:
 UPDATE MovieLogEntity SET createdAt = :createdAt WHERE id = :id;
+
+getAnalyticsMovies:
+SELECT m.id, m.name, m.year, m.posterPath, m.backdropPath, m.tmdbId, m.letterboxdUri,
+    m.imdbId, m.runtimeMinutes, m.originalLanguage, m.revenue, m.genres, m.studios,
+    m.productionCountries, m.tmdbVoteAverage,
+    (SELECT rating FROM CurrentMovieRating WHERE movieId = m.id) AS rating,
+    (SELECT MAX(watchedDate) FROM MovieLogEntity WHERE movieId = m.id) AS watchedDate,
+    COALESCE((SELECT isRewatch FROM MovieLogEntity WHERE movieId = m.id AND watchedDate IS NOT NULL
+        ORDER BY watchedDate DESC, stableId DESC LIMIT 1), 0) AS isRewatch
+FROM MovieEntity m
+JOIN LibraryMovieEntity library ON library.movieId = m.id
+WHERE library.isWatched = 1;
+
+getAnalyticsPeople:
+SELECT person.movieId, person.name, person.job, person.profilePath
+FROM LibraryMovieEntity library
+CROSS JOIN MoviePersonEntity person ON person.movieId = library.movieId
+WHERE library.isWatched = 1 AND person.job IN ('Actor', 'Director')
+ORDER BY library.movieId, person.id;
+
+getCalendarViewings:
+SELECT m.id, m.name, m.year, m.posterPath, m.tmdbId, m.letterboxdUri, m.imdbId,
+    log.watchedDate, (SELECT rating FROM CurrentMovieRating WHERE movieId = m.id) AS rating
+FROM LibraryMovieEntity library
+JOIN MovieEntity m ON m.id = library.movieId
+JOIN MovieLogEntity log ON log.movieId = m.id
+WHERE library.isWatched = 1 AND log.watchedDate IS NOT NULL;
+
+
+getAnalyticsMoviesForIds:
+SELECT m.id, m.name, m.year, m.posterPath, m.backdropPath, m.tmdbId, m.letterboxdUri,
+    m.imdbId, m.runtimeMinutes, m.originalLanguage, m.revenue, m.genres, m.studios,
+    m.productionCountries, m.tmdbVoteAverage,
+    (SELECT rating FROM CurrentMovieRating WHERE movieId = m.id) AS rating,
+    (SELECT MAX(watchedDate) FROM MovieLogEntity WHERE movieId = m.id) AS watchedDate,
+    COALESCE((SELECT isRewatch FROM MovieLogEntity WHERE movieId = m.id AND watchedDate IS NOT NULL
+        ORDER BY watchedDate DESC, stableId DESC LIMIT 1), 0) AS isRewatch
+FROM MovieEntity m
+JOIN LibraryMovieEntity library ON library.movieId = m.id
+WHERE library.movieId IN :movieIds AND library.isWatched = 1;
+
+
+getAnalyticsPeopleForIds:
+SELECT person.movieId, person.name, person.job, person.profilePath
+FROM LibraryMovieEntity library
+CROSS JOIN MoviePersonEntity person ON person.movieId = library.movieId
+WHERE library.movieId IN :movieIds AND library.isWatched = 1 AND person.job IN ('Actor', 'Director')
+ORDER BY library.movieId, person.id;
+
+
+getAnalyticsViewingLogsForIds:
+SELECT log.movieId, log.watchedDate, log.isRewatch, log.stableId
+FROM MovieLogEntity log
+JOIN LibraryMovieEntity library ON library.movieId = log.movieId
+WHERE library.movieId IN :movieIds AND library.isWatched = 1 AND (upper(log.sourceType) NOT IN ('RATINGS', 'MANUAL_RATING') OR log.watchedDate IS NOT NULL)
+ORDER BY log.movieId, log.watchedDate IS NULL, log.watchedDate, log.stableId;
+
+getCalendarViewingsForIds:
+SELECT m.id, m.name, m.year, m.posterPath, m.tmdbId, m.letterboxdUri, m.imdbId,
+    log.watchedDate, (SELECT rating FROM CurrentMovieRating WHERE movieId = m.id) AS rating
+FROM LibraryMovieEntity library
+JOIN MovieEntity m ON m.id = library.movieId
+JOIN MovieLogEntity log ON log.movieId = m.id
+WHERE library.movieId IN :movieIds AND library.isWatched = 1 AND log.watchedDate IS NOT NULL;

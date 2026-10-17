@@ -56,6 +56,15 @@ fun StatisticsResultCard(
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Text(
+                text = "#${index + 1}",
+                modifier = Modifier.widthIn(min = 28.dp).padding(end = 10.dp),
+                color = Color(0xFFB8BDC4),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+
             PersonAvatar(
                 name = row.name,
                 photoPath = row.photoPath,

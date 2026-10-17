@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.martonegyed.presentation.components.common.SkeletonLayout
 import com.martonegyed.presentation.components.common.SkeletonCard
 import com.martonegyed.presentation.components.common.cards.SectionCard
 import com.martonegyed.presentation.screens.insights.HabitsSummary
@@ -200,6 +201,6 @@ fun HabitsSectionSkeleton() {
             )
         }
         SkeletonCard(height = 140.dp)
-        SkeletonCard(height = 240.dp)
+        SkeletonCard(height = 240.dp, layout = SkeletonLayout.CHART)
     }
 }

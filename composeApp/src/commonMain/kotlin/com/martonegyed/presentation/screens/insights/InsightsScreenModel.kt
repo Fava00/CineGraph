@@ -7,6 +7,15 @@ import com.martonegyed.presentation.analytics.AnalyticsFilters
 import com.martonegyed.domain.repository.AnalyticsRepository
 import com.martonegyed.presentation.analytics.AnalyticsSharedModels
 import com.martonegyed.presentation.analytics.StatRange
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import com.martonegyed.domain.model.AnalyticsSnapshot
+import com.martonegyed.presentation.analytics.AnalyticsResultCache
+import com.martonegyed.presentation.analytics.AnalyticsPeriod
+import com.martonegyed.presentation.analytics.AnalyticsCacheKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,10 +72,7 @@ data class HabitsSummary(
 )
 
 object InsightsCache {
-    var sourceMovies: List<Movie>? = null
     var lastState: InsightsState? = null
-    var computedCache: MutableMap<String, InsightComputedData> = mutableMapOf()
-    var duoCache: MutableMap<String, List<DuoRow>> = mutableMapOf()
 }
 
 data class InsightComputedData(
@@ -77,193 +83,106 @@ data class InsightComputedData(
 )
 
 
+private data class InsightsPeriod(val range: StatRange, val year: Int?, val month: Int?) : AnalyticsCacheKey<InsightComputedData> {
+    override fun dependencies(source: AnalyticsSnapshot): Any = AnalyticsPeriod(range, year, month).insights(source)
+}
+private data class InsightsDuos(val period: InsightsPeriod, val type: DuoType) : AnalyticsCacheKey<List<DuoRow>> {
+    override fun dependencies(source: AnalyticsSnapshot): Any =
+        AnalyticsPeriod(period.range, period.year, period.month).duos(source, type == DuoType.ACTOR_DIRECTOR)
+}
+
 class InsightsScreenModel(
     private val analyticsRepository: AnalyticsRepository,
-    private val calculationDispatcher: CoroutineDispatcher = Dispatchers.Default
+    private val calculationDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val resultCache: AnalyticsResultCache = AnalyticsResultCache()
 ) : ScreenModel {
-
-    private val _state = MutableStateFlow(
-        InsightsState(
-            isInitialLoading = true,
-            isRangeLoading = true,
-            isSectionLoading = true
-        )
-    )
+    private val _state = MutableStateFlow(InsightsState())
     val state = _state.asStateFlow()
-
-    private var calculationRevision = 0L
-    private var allWatchedMovies: List<Movie> = emptyList()
-    private var computedCache: MutableMap<String, InsightComputedData> = mutableMapOf()
-    private var duoCache: MutableMap<String, List<DuoRow>> = mutableMapOf()
+    private var snapshot: AnalyticsSnapshot? = null
+    private var observationJob: Job? = null
+    private var calculationJob: Job? = null
+    private val calculationMutex = Mutex()
 
     init {
         InsightsCache.lastState?.let { _state.value = it.copy(isInitialLoading = true) }
-        loadInsights()
+        observationJob = screenModelScope.launch {
+            analyticsRepository.observeSnapshots().collect { source ->
+                snapshot = source
+                _state.value = _state.value.copy(availableYears = source.availableYears,
+                    availableMonthsByYear = source.availableMonthsByYear)
+                recalculate()
+            }
+        }
+    }
+
+    override fun onDispose() {
+        observationJob?.cancel()
+        observationJob = null
+        calculationJob?.cancel()
+        calculationJob = null
+        snapshot = null
     }
 
     fun setMode(mode: InsightMode) {
-        val revision = ++calculationRevision
-        val current = _state.value
-        val loadingState = current.copy(
-            selectedMode = mode,
-            isSectionLoading = true
-        )
-        _state.value = loadingState
-
-        screenModelScope.launch {
-            when (mode) {
-                InsightMode.DUOS -> {
-                    reloadDuos(loadingState)
-                }
-
-                else -> {
-                    val computed = withContext(calculationDispatcher) {
-                        compute(
-                            movies = allWatchedMovies,
-                            state = loadingState,
-                            availableYears = loadingState.availableYears,
-                            availableMonthsByYear = loadingState.availableMonthsByYear
-                        )
-                    }
-                    if (revision != calculationRevision) return@launch
-                    _state.value = computed.copy(isSectionLoading = false)
-                    cacheState()
-                }
-            }
-        }
+        if (_state.value.selectedMode == mode) return
+        _state.value = _state.value.copy(selectedMode = mode)
+        recalculate()
     }
-
 
     fun setRange(range: StatRange, year: Int? = null, month: Int? = null) {
-        val revision = ++calculationRevision
         val current = _state.value
+        _state.value = current.copy(selectedRange = range, selectedYear = year ?: current.selectedYear,
+            selectedMonth = month ?: current.selectedMonth)
+        recalculate()
+    }
 
-        val loadingState = current.copy(
-            selectedRange = range,
-            selectedYear = year ?: current.selectedYear,
-            selectedMonth = month ?: current.selectedMonth,
-            isSectionLoading = true
-        )
-        _state.value = loadingState
+    fun setDuoType(type: DuoType) {
+        if (_state.value.selectedDuoType == type) return
+        _state.value = _state.value.copy(selectedDuoType = type)
+        recalculate()
+    }
 
-        screenModelScope.launch {
-            val computed = withContext(calculationDispatcher) {
-                compute(
-                    movies = allWatchedMovies,
-                    state = loadingState,
-                    availableYears = loadingState.availableYears,
-                    availableMonthsByYear = loadingState.availableMonthsByYear
-                )
+    private fun recalculate() {
+        val source = snapshot ?: return
+        val input = _state.value.copy(isSectionLoading = true)
+        _state.value = input
+        calculationJob?.cancel()
+        calculationJob = screenModelScope.launch {
+            val result = calculationMutex.withLock {
+                withContext(calculationDispatcher) { compute(source, input) }
             }
-
-            if (revision != calculationRevision) return@launch
-            if (computed.selectedMode == InsightMode.DUOS) {
-                reloadDuos(computed.copy(isSectionLoading = true))
-            } else {
-                _state.value = computed.copy(isSectionLoading = false)
-                cacheState()
-            }
+            _state.value = result
+            InsightsCache.lastState = result
         }
     }
 
-    private fun loadInsights() {
-        screenModelScope.launch {
-            analyticsRepository.observeSnapshots().collect { snapshot ->
-                val revision = ++calculationRevision
-                allWatchedMovies = snapshot.viewings
-                _state.value = _state.value.copy(availableYears = snapshot.availableYears,
-                    availableMonthsByYear = snapshot.availableMonthsByYear)
-                computedCache.clear()
-                duoCache.clear()
-                val computed = withContext(calculationDispatcher) { compute(
-                    movies = snapshot.viewings,
-                    state = _state.value.copy(topDuos = emptyList()),
-                    availableYears = snapshot.availableYears,
-                    availableMonthsByYear = snapshot.availableMonthsByYear
-                ) }
-                if (revision == calculationRevision) {
-                    _state.value = computed
-                    if (computed.selectedMode == InsightMode.DUOS) reloadDuos(computed)
-                    else cacheState()
-                }
-            }
-        }
-    }
-
-    private fun rangeKey(state: InsightsState): String {
-        return when (state.selectedRange) {
-            StatRange.ALL_TIME -> "all"
-            StatRange.YEAR -> "year-${state.selectedYear ?: 0}"
-            StatRange.MONTH -> "month-${state.selectedYear ?: 0}-${state.selectedMonth ?: 0}"
-        }
-    }
-
-    private fun duoKey(state: InsightsState): String =
-        "duos-${rangeKey(state)}-${state.selectedDuoType.name}"
-
-    private fun compute(
-        movies: List<Movie>,
-        state: InsightsState,
-        availableYears: List<Int>,
-        availableMonthsByYear: Map<Int, List<Int>>
-    ): InsightsState {
-
-        val (normalizedRange, normalizedYear, normalizedMonth) =
-            AnalyticsFilters.normalizeRangeSelection(
-                range = state.selectedRange,
-                selectedYear = state.selectedYear,
-                selectedMonth = state.selectedMonth,
-                availableYears = availableYears,
-                availableMonthsByYear = availableMonthsByYear
-            )
-
-        val normalizedState = state.copy(
-            selectedRange = normalizedRange,
-            selectedYear = normalizedYear,
-            selectedMonth = normalizedMonth,
-            availableYears = availableYears,
-            availableMonthsByYear = availableMonthsByYear
-        )
-
-        val filtered = AnalyticsFilters.filterMoviesByRange(
-            movies = movies,
-            range = normalizedRange,
-            selectedYear = normalizedYear,
-            selectedMonth = normalizedMonth
-        )
-
-        if (filtered.isEmpty()) {
-            return normalizedState.copy(
-                isInitialLoading = false,
-                isRangeLoading = false,
-                isSectionLoading = false,
-                ratingDistribution = emptyList(),
-                topDuos = emptyList(),
-                decadeBuckets = emptyList(),
-                habitsSummary = HabitsSummary(),
-                mapCountries = emptyList()
-            )
-        }
-
-        val computed = InsightComputedData(
-                ratingDistribution = computeRatingDistribution(filtered.distinctBy { it.id }),
-                decadeBuckets = computeDecadeBreakdown(filtered.distinctBy { it.id }),
+    private suspend fun compute(source: AnalyticsSnapshot, input: InsightsState): InsightsState {
+        val (range, year, month) = AnalyticsFilters.normalizeRangeSelection(input.selectedRange,
+            input.selectedYear, input.selectedMonth, source.availableYears, source.availableMonthsByYear)
+        val period = InsightsPeriod(range, year, month)
+        val computed = resultCache.getOrCompute(source, period) {
+            val filtered = AnalyticsFilters.filterMoviesByRange(source.viewings, range, year, month)
+            val uniqueMovies = filtered.distinctBy { it.id }
+            currentCoroutineContext().ensureActive()
+            InsightComputedData(
+                ratingDistribution = computeRatingDistribution(uniqueMovies),
+                decadeBuckets = computeDecadeBreakdown(uniqueMovies),
                 habitsSummary = computeHabits(filtered),
-                mapCountries = AnalyticsFilters.computeMapCountries(filtered)
+                mapCountries = AnalyticsFilters.computeMapCountries(uniqueMovies)
             )
-
-        return normalizedState.copy(
-            isInitialLoading = false,
-            isRangeLoading = false,
-            isSectionLoading = false,
-            ratingDistribution = computed.ratingDistribution,
-            topDuos = state.topDuos,
-            decadeBuckets = computed.decadeBuckets,
-            habitsSummary = computed.habitsSummary,
-            mapCountries = computed.mapCountries
-        )
+        }
+        val duos = if (input.selectedMode == InsightMode.DUOS) {
+            resultCache.getOrCompute(source, InsightsDuos(period, input.selectedDuoType)) {
+                val filtered = AnalyticsFilters.filterMoviesByRange(source.viewings, range, year, month)
+                computeDuosInMemory(filtered.distinctBy { it.id }, input.selectedDuoType)
+            }
+        } else emptyList()
+        return input.copy(isInitialLoading = false, isRangeLoading = false, isSectionLoading = false,
+            selectedRange = range, selectedYear = year, selectedMonth = month,
+            availableYears = source.availableYears, availableMonthsByYear = source.availableMonthsByYear,
+            ratingDistribution = computed.ratingDistribution, decadeBuckets = computed.decadeBuckets,
+            habitsSummary = computed.habitsSummary, mapCountries = computed.mapCountries, topDuos = duos)
     }
-
 
     private fun computeRatingDistribution(
         movies: List<Movie>
@@ -369,40 +288,7 @@ class InsightsScreenModel(
         DayOfWeek.SUNDAY -> "Sun"
     }
 
-    fun setDuoType(type: DuoType) {
-        ++calculationRevision
-        val newState = _state.value.copy(selectedDuoType = type)
-        _state.value = newState
-        reloadDuos(newState)
-    }
-    private fun reloadDuos(state: InsightsState) {
-        val revision = calculationRevision
-        screenModelScope.launch {
-            _state.value = state.copy(isSectionLoading = true)
-
-            val key = duoKey(state)
-            val duos = withContext(calculationDispatcher) {
-                val filtered = AnalyticsFilters.filterMoviesByRange(
-                    movies = allWatchedMovies,
-                    range = state.selectedRange,
-                    selectedYear = state.selectedYear,
-                    selectedMonth = state.selectedMonth
-                )
-                computeDuosInMemory(filtered.distinctBy { it.id }, state.selectedDuoType)
-            }
-            if (revision != calculationRevision) return@launch
-
-            _state.value = _state.value.copy(
-                isInitialLoading = false,
-                isRangeLoading = false,
-                isSectionLoading = false,
-                topDuos = duos
-            )
-            cacheState()
-        }
-    }
-
-    private fun computeDuosInMemory(
+    private suspend fun computeDuosInMemory(
         movies: List<Movie>,
         type: DuoType
     ): List<DuoRow> {
@@ -413,18 +299,23 @@ class InsightsScreenModel(
         )
 
         val duoMap = linkedMapOf<Pair<String, String>, DuoAcc>()
+        val casts = if (type == DuoType.ACTOR_ACTOR) movies.map { movie ->
+            currentCoroutineContext().ensureActive()
+            movie.actors.orEmpty().mapNotNull { person ->
+                person.name?.trim()?.takeIf { it.isNotEmpty() }?.let { it to person.profilePath }
+            }.distinctBy { it.first }.take(60)
+        } else emptyList()
+        val actorFilmCounts = mutableMapOf<String, Int>()
+        casts.forEach { cast ->
+            currentCoroutineContext().ensureActive()
+            cast.forEach { (name, _) -> actorFilmCounts[name] = (actorFilmCounts[name] ?: 0) + 1 }
+        }
 
-        movies.forEach { movie ->
+        movies.forEachIndexed { index, movie ->
+            currentCoroutineContext().ensureActive()
             when (type) {
                 DuoType.ACTOR_ACTOR -> {
-                    val actors = movie.actors
-                        .orEmpty()
-                        .mapNotNull { person ->
-                            val name = person.name?.trim()
-                            name?.let { if (it.isBlank()) null else name to person.profilePath }
-                        }
-                        .distinctBy { it.first }
-                        .take(60)
+                    val actors = casts[index].filter { actorFilmCounts.getValue(it.first) >= 2 }
 
                     for (i in actors.indices) {
                         for (j in i + 1 until actors.size) {
@@ -481,6 +372,8 @@ class InsightsScreenModel(
         }
 
         return duoMap
+            .asSequence()
+            .filter { it.value.count >= 2 }
             .map { (pair, acc) ->
                 DuoRow(
                     leftName = pair.first,
@@ -490,21 +383,13 @@ class InsightsScreenModel(
                     rightPhotoPath = acc.rightPhotoPath
                 )
             }
-            .filter { it.count >= 2 }
             .sortedWith(
                 compareByDescending<DuoRow> { it.count }
                     .thenBy { it.leftName }
                     .thenBy { it.rightName }
             )
             .take(50)
+            .toList()
     }
-
-    private fun cacheState() {
-        InsightsCache.sourceMovies = allWatchedMovies
-        InsightsCache.lastState = _state.value
-        InsightsCache.computedCache = computedCache.toMutableMap()
-        InsightsCache.duoCache = duoCache.toMutableMap()
-    }
-
 
 }

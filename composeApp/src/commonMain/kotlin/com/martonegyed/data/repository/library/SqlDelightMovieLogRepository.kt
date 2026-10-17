@@ -44,7 +44,7 @@ class SqlDelightMovieLogRepository(
             queries.markMovieViewed(movieId)
             updateRewatches(movieId)
         }
-        analyticsRepository.clearCache()
+        analyticsRepository.invalidate()
     }
 
     override suspend fun rateMovie(movieId: Long, rating: Double) = withContext(dispatcher) {
@@ -64,7 +64,7 @@ class SqlDelightMovieLogRepository(
             queries.setLogCreationTime(createdAt.toString(), logId)
             queries.markMovieRated(movieId)
         }
-        analyticsRepository.clearCache()
+        analyticsRepository.invalidate()
     }
 
     override suspend fun updateLog(movieId: Long, logId: Long, log: ManualMovieLog) = withContext(dispatcher) {
@@ -88,7 +88,7 @@ class SqlDelightMovieLogRepository(
             }
             updateRewatches(movieId)
         }
-        analyticsRepository.clearCache()
+        analyticsRepository.invalidate()
     }
 
     override suspend fun deleteLog(movieId: Long, logId: Long) = withContext(dispatcher) {
@@ -99,7 +99,7 @@ class SqlDelightMovieLogRepository(
             queries.updateWatchedFromLogs(movieId)
             updateRewatches(movieId)
         }
-        analyticsRepository.clearCache()
+        analyticsRepository.invalidate()
     }
 
     override suspend fun removeMovie(movieId: Long) = withContext(dispatcher) {
@@ -108,7 +108,7 @@ class SqlDelightMovieLogRepository(
             require(queries.getMovieById(movieId).executeAsOneOrNull() != null) { "This movie is no longer available." }
             queries.deletePersonalMovie(movieId)
         }
-        analyticsRepository.clearCache()
+        analyticsRepository.invalidate()
     }
 
     private fun updateRewatches(movieId: Long) {

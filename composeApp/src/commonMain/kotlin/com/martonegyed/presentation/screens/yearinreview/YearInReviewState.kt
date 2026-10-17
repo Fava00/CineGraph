@@ -5,6 +5,7 @@ import com.martonegyed.presentation.analytics.AnalyticsSharedModels
 
 data class YearInReviewState(
     val isLoading: Boolean = true,
+    val isUpdating: Boolean = false,
     val selectedYear: Int? = null,
     val availableYears: List<Int> = emptyList(),
 

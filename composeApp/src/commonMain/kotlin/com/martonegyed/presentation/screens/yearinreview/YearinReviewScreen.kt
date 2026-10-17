@@ -35,6 +35,7 @@ import com.martonegyed.presentation.components.yearinreview.WeekdayBarSection
 import com.martonegyed.presentation.components.yearinreview.YearInReviewSelector
 import com.martonegyed.presentation.screens.details.MovieDetailScreen
 import com.martonegyed.presentation.screens.insights.sections.MapInsightSection
+import com.martonegyed.presentation.components.analytics.*
 import kotlinx.coroutines.launch
 
 
@@ -47,7 +48,8 @@ class YearInReviewScreen : Screen {
         val drawerState = rememberDrawerState(DrawerValue.Closed)
         val scope = rememberCoroutineScope()
         val screenModel = koinScreenModel<YearInReviewScreenModel>()
-        val uiState by screenModel.state.collectAsState()
+        val requestedState by screenModel.state.collectAsState()
+        val uiState = rememberAnalyticsResult(requestedState, !requestedState.isLoading && !requestedState.isUpdating) ?: requestedState
 
         ModalNavigationDrawer(
             drawerState = drawerState,
@@ -65,8 +67,8 @@ class YearInReviewScreen : Screen {
                     CenterAlignedTopAppBar(
                         title = {
                             YearInReviewSelector(
-                                years = uiState.availableYears,
-                                selectedYear = uiState.selectedYear,
+                                years = requestedState.availableYears,
+                                selectedYear = requestedState.selectedYear,
                                 onYearSelected = screenModel::setYear
                             )
                         },
@@ -90,14 +92,15 @@ class YearInReviewScreen : Screen {
                         contentAlignment = Alignment.TopCenter
                     ) {
                         if (uiState.isLoading) {
-                            CircularProgressIndicator()
+                            WrappedLoadingContent(PaddingValues(scaffold.horizontalPadding, scaffold.verticalPadding))
                             return@AdaptiveLayout
                         }
 
                         LazyColumn(
                             modifier = Modifier
                                 .widthIn(max = 1200.dp)
-                                .fillMaxWidth(),
+                                .fillMaxWidth()
+                                .analyticsUpdating(requestedState.isUpdating),
                             contentPadding = PaddingValues(
                                 horizontal = scaffold.horizontalPadding,
                                 vertical = scaffold.verticalPadding
@@ -276,6 +279,7 @@ class YearInReviewScreen : Screen {
                                 }
                             }
                         }
+                        AnalyticsRefreshIndicator(requestedState.isUpdating)
                     }
 
                 }

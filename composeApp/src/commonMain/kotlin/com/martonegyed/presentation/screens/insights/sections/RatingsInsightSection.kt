@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cafe.adriel.voyager.navigator.Navigator
 import com.martonegyed.presentation.analytics.StatRange
+import com.martonegyed.presentation.components.common.SkeletonLayout
 import com.martonegyed.presentation.components.common.SkeletonCard
 import com.martonegyed.presentation.components.common.cards.SectionCard
 import com.martonegyed.presentation.screens.insights.RatingBucket
@@ -227,7 +228,6 @@ fun RatingsInsightSection(
 @Composable
 fun RatingsSectionSkeleton() {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SkeletonCard(height = 220.dp)
-        SkeletonCard(height = 120.dp)
+        SkeletonCard(height = 340.dp, layout = SkeletonLayout.CHART)
     }
 }

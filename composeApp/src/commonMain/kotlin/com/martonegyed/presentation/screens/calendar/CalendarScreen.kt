@@ -28,6 +28,9 @@ import coil3.compose.AsyncImage
 import com.martonegyed.core.ui.adaptive.AdaptiveLayout
 import com.martonegyed.presentation.components.common.AppDrawer
 import com.martonegyed.presentation.screens.details.MovieDetailScreen
+import com.martonegyed.presentation.components.analytics.CalendarGridSkeleton
+import com.martonegyed.presentation.components.common.SkeletonCard
+import com.martonegyed.presentation.components.common.SkeletonLayout
 import kotlinx.coroutines.launch
 
 class CalendarScreen : Screen {
@@ -99,16 +102,6 @@ class CalendarScreen : Screen {
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.TopCenter
                     ) {
-                        if (uiState.isLoading) {
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator()
-                            }
-                            return@AdaptiveLayout
-                        }
-
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -121,6 +114,19 @@ class CalendarScreen : Screen {
                                 if (adaptive.window.isCompact) 10.dp else scaffold.sectionSpacing
                             )
                         ) {
+                            if (uiState.isLoading) {
+                                item { SkeletonCard(height = 64.dp, layout = SkeletonLayout.HEADER) }
+                                item {
+                                    if (showTwoPane) Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                        CalendarGridSkeleton(Modifier.width(calendarGridMaxWidth))
+                                        SkeletonCard(Modifier.weight(1f), height = 180.dp, layout = SkeletonLayout.RANKING)
+                                    } else Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                        CalendarGridSkeleton(Modifier.widthIn(max = calendarGridMaxWidth).fillMaxWidth().align(Alignment.CenterHorizontally))
+                                        SkeletonCard(height = 160.dp, layout = SkeletonLayout.RANKING)
+                                    }
+                                }
+                                return@LazyColumn
+                            }
                             item {
                                 MonthHeaderCard(
                                     monthLabel = uiState.monthLabel,

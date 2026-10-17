@@ -10,6 +10,7 @@ import com.martonegyed.domain.model.MovieLogRules
 
 import com.martonegyed.core.AppLogger
 import com.martonegyed.data.database.CineGraphDatabase
+import com.martonegyed.data.database.MovieLogEntity
 import com.martonegyed.data.remote.TmdbApiService
 import com.martonegyed.domain.repository.ImportPhase
 import kotlinx.coroutines.CancellationException
@@ -138,11 +139,13 @@ class DataSyncManager(
             val mergedWatched = if (existingMovie.isWatched == 1L || isWatchedFlag == 1L) 1L else 0L
             val mergedWatchlist = if (existingMovie.inWatchlist == 1L || inWatchlist == 1L) 1L else 0L
 
-            database.movieEntityQueries.updateMovieFlags(
-                isWatched = mergedWatched,
-                inWatchlist = mergedWatchlist,
-                id = existingMovie.id
-            )
+            if (mergedWatched != existingMovie.isWatched || mergedWatchlist != existingMovie.inWatchlist) {
+                database.movieEntityQueries.updateMovieFlags(
+                    isWatched = mergedWatched,
+                    inWatchlist = mergedWatchlist,
+                    id = existingMovie.id
+                )
+            }
 
             if (!addedDate.isNullOrBlank() && existingMovie.addedDate == null) {
                 database.movieEntityQueries.updateMovieAddedDate(
@@ -189,7 +192,8 @@ class DataSyncManager(
             database.movieEntityQueries.getLastInsertId().executeAsOne()
         }
 
-        reconcileImportedLogs(database, movieId)
+        val storedLogs = database.movieEntityQueries.getLogsForMovie(movieId).executeAsList().toMutableList()
+        reconcileImportedLogs(database, storedLogs)
         for (rawLog in logs.sortedBy { when (it.source) {
             com.martonegyed.domain.model.CsvImportType.WATCHED -> 2
             com.martonegyed.domain.model.CsvImportType.RATINGS -> 1
@@ -203,7 +207,6 @@ class DataSyncManager(
             val review = rawLog.review?.ifBlank { null }
 
             if (!rawLog.source.marksWatched && watchedDate == null && rating == null && review == null) continue
-            val storedLogs = database.movieEntityQueries.getLogsForMovie(movieId).executeAsList()
             if (sourceType == "WATCHED" && storedLogs.any { it.sourceType != "WATCHED" }) continue
             val sameDay = watchedDate?.let { date -> storedLogs.firstOrNull { it.watchedDate == date } }
             require(sameDay == null || sameDay.sourceType == sourceType || rating == null || sameDay.rating == null || sameDay.rating == rating) {
@@ -212,26 +215,39 @@ class DataSyncManager(
             val watchedFallback = if (sourceType == "WATCHED") storedLogs.firstOrNull {
                 it.sourceType == "WATCHED" && it.watchedDate == null && it.rating == null && it.review.isNullOrBlank()
             } else null
-            val existingLog = sameDay ?: watchedFallback ?: database.movieEntityQueries.getLogByMovieAndSource(
-                movieId = movieId,
-                sourceType = sourceType,
-                watchedDate = watchedDate,
-                loggedDate = loggedDate
-            ).executeAsOneOrNull()
+            val existingLog = sameDay ?: watchedFallback ?: storedLogs.filter {
+                it.sourceType == sourceType && it.watchedDate == watchedDate && it.loggedDate == loggedDate
+            }.minByOrNull { it.id }
 
             if (existingLog != null) {
-                database.movieEntityQueries.updateMovieLog(
-                    watchedDate = watchedDate ?: existingLog.watchedDate,
-                    loggedDate = loggedDate ?: existingLog.loggedDate,
-                    rating = rating ?: existingLog.rating,
-                    review = mergeImportedReviews(existingLog.review, review),
-                    isRewatch = existingLog.isRewatch,
-                    sourceType = if (existingLog.sourceType == "DIARY" || sourceType == "DIARY") "DIARY" else sourceType,
-                    id = existingLog.id
-                )
-                if (rating != null && ratedDate != null && (existingLog.ratedDate == null || rating != existingLog.rating)) {
+                val mergedWatchedDate = watchedDate ?: existingLog.watchedDate
+                val mergedLoggedDate = loggedDate ?: existingLog.loggedDate
+                val mergedRating = rating ?: existingLog.rating
+                val mergedReview = mergeImportedReviews(existingLog.review, review)
+                val mergedSource = if (existingLog.sourceType == "DIARY" || sourceType == "DIARY") "DIARY" else sourceType
+                if (mergedWatchedDate != existingLog.watchedDate || mergedLoggedDate != existingLog.loggedDate ||
+                    mergedRating != existingLog.rating || mergedReview != existingLog.review || mergedSource != existingLog.sourceType) {
+                    database.movieEntityQueries.updateMovieLog(
+                        watchedDate = mergedWatchedDate,
+                        loggedDate = mergedLoggedDate,
+                        rating = mergedRating,
+                        review = mergedReview,
+                        isRewatch = existingLog.isRewatch,
+                        sourceType = mergedSource,
+                        id = existingLog.id
+                    )
+                }
+                val updateRatingDate = rating != null && ratedDate != null && ratedDate != existingLog.ratedDate &&
+                    (existingLog.ratedDate == null || rating != existingLog.rating)
+                if (updateRatingDate) {
                     database.movieEntityQueries.setLogRatingDate(ratedDate, existingLog.id)
                 }
+                storedLogs[storedLogs.indexOfFirst { it.id == existingLog.id }] = existingLog.copy(
+                    watchedDate = mergedWatchedDate, loggedDate = mergedLoggedDate, rating = mergedRating,
+                    review = mergedReview, sourceType = mergedSource,
+                    ratedDate = if (updateRatingDate) ratedDate else existingLog.ratedDate
+                )
+                if (mergedWatchedDate != existingLog.watchedDate) storedLogs.sortWith(importedLogOrder)
             } else {
                 database.movieEntityQueries.insertMovieLog(
                     movieId = movieId,
@@ -242,18 +258,24 @@ class DataSyncManager(
                     isRewatch = 0L,
                     sourceType = sourceType
                 )
-                database.movieEntityQueries.setLogRatingDate(
-                    ratedDate, database.movieEntityQueries.getLastInsertId().executeAsOne()
-                )
+                val inserted = database.movieEntityQueries.getLastInsertedMovieLog().executeAsOne()
+                if (ratedDate != null) {
+                    database.movieEntityQueries.setLogRatingDate(ratedDate, inserted.id)
+                }
+                storedLogs.add(inserted.copy(ratedDate = ratedDate))
+                storedLogs.sortWith(importedLogOrder)
             }
         }
-        reconcileImportedLogs(database, movieId)
-        recomputeRewatchFlags(movieId)
+        reconcileImportedLogs(database, storedLogs)
+        recomputeRewatchFlags(storedLogs)
 
     }
 
     private fun recomputeRewatchFlags(movieId: Long) {
-        val logs = database.movieEntityQueries.getLogsForMovieByWatchOrder(movieId).executeAsList()
+        recomputeRewatchFlags(database.movieEntityQueries.getLogsForMovieByWatchOrder(movieId).executeAsList())
+    }
+
+    private fun recomputeRewatchFlags(logs: List<MovieLogEntity>) {
 
         var seenFirstWatch = false
 
@@ -270,10 +292,12 @@ class DataSyncManager(
                 0L
             }
 
-            database.movieEntityQueries.updateMovieLogRewatch(
-                isRewatch = newIsRewatch,
-                id = log.id
-            )
+            if (newIsRewatch != log.isRewatch) {
+                database.movieEntityQueries.updateMovieLogRewatch(
+                    isRewatch = newIsRewatch,
+                    id = log.id
+                )
+            }
         }
     }
 

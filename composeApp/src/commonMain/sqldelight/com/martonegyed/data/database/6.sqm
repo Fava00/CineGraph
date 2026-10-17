@@ -1,0 +1,96 @@
+CREATE TABLE AnalyticsMovieChange (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    movieId INTEGER UNIQUE
+);
+
+CREATE TRIGGER analytics_MovieEntity_insert
+AFTER INSERT ON MovieEntity
+BEGIN
+    DELETE FROM AnalyticsMovieChange WHERE movieId = new.id;
+    INSERT INTO AnalyticsMovieChange(movieId) VALUES (new.id);
+END;
+
+CREATE TRIGGER analytics_MovieEntity_update
+AFTER UPDATE ON MovieEntity
+BEGIN
+    DELETE FROM AnalyticsMovieChange WHERE movieId = old.id;
+    INSERT INTO AnalyticsMovieChange(movieId) VALUES (old.id);
+    DELETE FROM AnalyticsMovieChange WHERE movieId = new.id AND new.id != old.id;
+    INSERT INTO AnalyticsMovieChange(movieId) SELECT new.id WHERE new.id != old.id;
+END;
+
+CREATE TRIGGER analytics_MovieEntity_delete
+AFTER DELETE ON MovieEntity
+BEGIN
+    DELETE FROM AnalyticsMovieChange WHERE movieId = old.id;
+    INSERT INTO AnalyticsMovieChange(movieId) VALUES (old.id);
+END;
+
+CREATE TRIGGER analytics_LibraryMovieEntity_insert
+AFTER INSERT ON LibraryMovieEntity
+BEGIN
+    DELETE FROM AnalyticsMovieChange WHERE movieId = new.movieId;
+    INSERT INTO AnalyticsMovieChange(movieId) VALUES (new.movieId);
+END;
+
+CREATE TRIGGER analytics_LibraryMovieEntity_update
+AFTER UPDATE ON LibraryMovieEntity
+BEGIN
+    DELETE FROM AnalyticsMovieChange WHERE movieId = old.movieId;
+    INSERT INTO AnalyticsMovieChange(movieId) VALUES (old.movieId);
+    DELETE FROM AnalyticsMovieChange WHERE movieId = new.movieId AND new.movieId != old.movieId;
+    INSERT INTO AnalyticsMovieChange(movieId) SELECT new.movieId WHERE new.movieId != old.movieId;
+END;
+
+CREATE TRIGGER analytics_LibraryMovieEntity_delete
+AFTER DELETE ON LibraryMovieEntity
+BEGIN
+    DELETE FROM AnalyticsMovieChange WHERE movieId = old.movieId;
+    INSERT INTO AnalyticsMovieChange(movieId) VALUES (old.movieId);
+END;
+
+CREATE TRIGGER analytics_MovieLogEntity_insert
+AFTER INSERT ON MovieLogEntity
+BEGIN
+    DELETE FROM AnalyticsMovieChange WHERE movieId = new.movieId;
+    INSERT INTO AnalyticsMovieChange(movieId) VALUES (new.movieId);
+END;
+
+CREATE TRIGGER analytics_MovieLogEntity_update
+AFTER UPDATE ON MovieLogEntity
+BEGIN
+    DELETE FROM AnalyticsMovieChange WHERE movieId = old.movieId;
+    INSERT INTO AnalyticsMovieChange(movieId) VALUES (old.movieId);
+    DELETE FROM AnalyticsMovieChange WHERE movieId = new.movieId AND new.movieId != old.movieId;
+    INSERT INTO AnalyticsMovieChange(movieId) SELECT new.movieId WHERE new.movieId != old.movieId;
+END;
+
+CREATE TRIGGER analytics_MovieLogEntity_delete
+AFTER DELETE ON MovieLogEntity
+BEGIN
+    DELETE FROM AnalyticsMovieChange WHERE movieId = old.movieId;
+    INSERT INTO AnalyticsMovieChange(movieId) VALUES (old.movieId);
+END;
+
+CREATE TRIGGER analytics_MoviePersonEntity_insert
+AFTER INSERT ON MoviePersonEntity
+BEGIN
+    DELETE FROM AnalyticsMovieChange WHERE movieId = new.movieId;
+    INSERT INTO AnalyticsMovieChange(movieId) VALUES (new.movieId);
+END;
+
+CREATE TRIGGER analytics_MoviePersonEntity_update
+AFTER UPDATE ON MoviePersonEntity
+BEGIN
+    DELETE FROM AnalyticsMovieChange WHERE movieId = old.movieId;
+    INSERT INTO AnalyticsMovieChange(movieId) VALUES (old.movieId);
+    DELETE FROM AnalyticsMovieChange WHERE movieId = new.movieId AND new.movieId != old.movieId;
+    INSERT INTO AnalyticsMovieChange(movieId) SELECT new.movieId WHERE new.movieId != old.movieId;
+END;
+
+CREATE TRIGGER analytics_MoviePersonEntity_delete
+AFTER DELETE ON MoviePersonEntity
+BEGIN
+    DELETE FROM AnalyticsMovieChange WHERE movieId = old.movieId;
+    INSERT INTO AnalyticsMovieChange(movieId) VALUES (old.movieId);
+END;
