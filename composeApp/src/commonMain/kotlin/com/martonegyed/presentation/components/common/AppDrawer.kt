@@ -7,6 +7,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import org.koin.compose.koinInject
+import com.martonegyed.presentation.account.AccountFlow
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -33,6 +35,7 @@ fun AppDrawer(
     currentScreen: Screen,
     closeDrawer: () -> Unit
 ) {
+    val accountFlow: AccountFlow = koinInject()
     ModalDrawerSheet(
         drawerContainerColor = MaterialTheme.colorScheme.surface,
         modifier = Modifier.width(300.dp)
@@ -66,6 +69,10 @@ fun AppDrawer(
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))
+            DrawerItem(Icons.Default.AccountCircle, "Account", false) {
+                closeDrawer()
+                accountFlow.show()
+            }
 
             DrawerItem(
                 icon = Icons.Default.UploadFile,

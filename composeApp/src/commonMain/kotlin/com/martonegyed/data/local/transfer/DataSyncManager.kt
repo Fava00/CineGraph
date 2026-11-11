@@ -33,11 +33,12 @@ class DataSyncManager(
     private val api: TmdbApiService,
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val metadataWriter: MovieMetadataWriter = MovieMetadataWriter(database),
-    private val onUnmatched: () -> Unit = {}
+    private val onUnmatched: () -> Unit = {},
+    parentJob: kotlinx.coroutines.Job? = null
 ) {
-    private val job = SupervisorJob()
+    private val job = SupervisorJob(parentJob)
     private val suggestionSearchCache = TmdbSuggestionSearchCache(database)
-    private val scope = CoroutineScope(job + dispatcher)
+    private val scope = CoroutineScope(job + dispatcher + com.martonegyed.data.remote.TmdbBulkRequest)
 
     val phase = MutableStateFlow(ImportPhase.IDLE)
     val importedCount = MutableStateFlow(0)
@@ -45,6 +46,7 @@ class DataSyncManager(
     val enrichedCount = MutableStateFlow(0)
     val enrichedTotal = MutableStateFlow(0)
     val lastMessage = MutableStateFlow<String?>(null)
+    val lastError = MutableStateFlow<String?>(null)
 
     val hasPendingEnrichment = MutableStateFlow(false)
 
@@ -56,6 +58,7 @@ class DataSyncManager(
 
         if (!phase.compareAndSet(ImportPhase.IDLE, ImportPhase.IMPORTING)) return false
 
+        lastError.value = null
         scope.launch {
             try {
                 importedTotal.value = stagedMovies.size
@@ -89,6 +92,7 @@ class DataSyncManager(
                 )
                 phase.value = ImportPhase.IDLE
                 lastMessage.value = "Error during import/enrich: ${e.message}"
+                lastError.value = "Import could not finish. Check your files and connection, then try again."
             }
         }
         return true
@@ -98,6 +102,7 @@ class DataSyncManager(
         if (!phase.compareAndSet(ImportPhase.IDLE, ImportPhase.ENRICHING)) return false
         importedCount.value = 0
         importedTotal.value = 0
+        lastError.value = null
         scope.launch {
             try {
                 lastMessage.value = "Retrying previously unmatched TMDb movies..."
@@ -110,6 +115,7 @@ class DataSyncManager(
                 AppLogger.exception("DataSyncManager", e, "retryUnmatchedMovies failed")
                 phase.value = ImportPhase.IDLE
                 lastMessage.value = "Unmatched retry failed: ${e.message}"
+                lastError.value = "TMDB matching could not finish. Your films are still saved locally."
             }
         }
         return true
@@ -407,6 +413,7 @@ class DataSyncManager(
         } else {
             database.movieEntityQueries.countMoviesToEnrich().executeAsOne()
         }
+        lastError.value = if (retryable > 0) "$retryable films could not load their TMDB details. Unfinished work is saved for retry." else null
         lastMessage.value = if (remaining == 0L) {
             if (includeUnmatched) "Unmatched TMDb retry finished; all movies matched" else "Import and enrichment finished"
         } else {

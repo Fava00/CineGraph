@@ -8,7 +8,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.TabRowDefaults.SecondaryIndicator
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.runtime.*
@@ -67,6 +66,11 @@ class ImportScreen : Screen {
         val colors = MaterialTheme.colorScheme
         val navigator = LocalNavigator.currentOrThrow
         val screenModel = koinScreenModel<ImportScreenModel>()
+        val backupModel = koinScreenModel<BackupRestoreModel>()
+        val backupState by backupModel.state.collectAsState()
+        var backupOverviewOpen by remember { mutableStateOf(false) }
+        LaunchedEffect(backupState.staged) { if (backupState.staged) backupOverviewOpen = true }
+        if (backupOverviewOpen && backupState.staged) BackupRestoreDialogs(backupModel, backupState) { backupOverviewOpen = false }
         val state by screenModel.state.collectAsState()
         val csvConfirmation by screenModel.csvConfirmation.collectAsState()
         val csvReadBusy by screenModel.csvReadBusy.collectAsState()
@@ -350,6 +354,9 @@ class ImportScreen : Screen {
                                             if (isDesktop) {
                                                 DataManagementExpandedContent(
                                                     screenModel = screenModel,
+                                                    backupModel = backupModel,
+                                                    backupState = backupState,
+                                                    openBackup = { backupOverviewOpen = true },
                                                     scaffoldTokens = scaffoldTokens,
                                                     importTokens = importTokens
                                                 )
@@ -357,6 +364,9 @@ class ImportScreen : Screen {
                                                 if (selectedTabIndex == 0) {
                                                     ImportView(
                                                         screenModel = screenModel,
+                                                        backupModel = backupModel,
+                                                        backupState = backupState,
+                                                        openBackup = { backupOverviewOpen = true },
                                                         scaffoldTokens = scaffoldTokens,
                                                         importTokens = importTokens
                                                     )
@@ -394,6 +404,9 @@ class ImportScreen : Screen {
     @Composable
     private fun ImportView(
         screenModel: ImportScreenModel,
+        backupModel: BackupRestoreModel,
+        backupState: BackupRestoreStatus,
+        openBackup: () -> Unit,
         scaffoldTokens: AdaptiveScaffoldTokens,
         importTokens: ImportScreenTokens,
         modifier: Modifier = Modifier,
@@ -402,8 +415,6 @@ class ImportScreen : Screen {
         val importRepository: ImportRepository = koinInject()
         val colors = MaterialTheme.colorScheme
         val phase by importRepository.phase.collectAsState()
-        val importedCount by importRepository.importedCount.collectAsState()
-        val enrichedCount by importRepository.enrichedCount.collectAsState()
         val hasPending by importRepository.hasPendingEnrichment.collectAsState()
         val lastMessage by importRepository.lastMessage.collectAsState()
         val stagedSources by screenModel.stagedSources.collectAsState()
@@ -439,7 +450,7 @@ class ImportScreen : Screen {
             title = "Select Backup JSON"
         ) { file ->
             if (file != null) {
-                screenModel.restoreBackup(file)
+                backupModel.stage(file)
             }
         }
 
@@ -605,8 +616,11 @@ class ImportScreen : Screen {
                     Spacer(modifier = Modifier.height(14.dp))
                 }
 
+                backupState.message?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }
+                if (backupState.busy && backupState.cancellable) TextButton(onClick = backupModel::cancel) { Text("Cancel") }
                 Button(
-                    onClick = { jsonPicker.launch() },
+                    onClick = { if (backupState.staged) openBackup() else jsonPicker.launch() },
+                    enabled = !backupState.busy,
                     modifier = desktopAwarePrimaryActionModifier(isDesktop),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.secondary,
@@ -616,7 +630,12 @@ class ImportScreen : Screen {
                 ) {
                     Icon(Icons.Default.Restore, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Restore from JSON", fontWeight = FontWeight.Bold)
+                    Text(when {
+                        backupState.busy && backupState.progress > 0 -> "Reading backup · ${backupState.progress}"
+                        backupState.busy -> "Preparing backup…"
+                        backupState.staged -> "Review staged backup"
+                        else -> "Restore from JSON"
+                    }, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -724,6 +743,9 @@ class ImportScreen : Screen {
     @Composable
     private fun DataManagementExpandedContent(
         screenModel: ImportScreenModel,
+        backupModel: BackupRestoreModel,
+        backupState: BackupRestoreStatus,
+        openBackup: () -> Unit,
         scaffoldTokens: AdaptiveScaffoldTokens,
         importTokens: ImportScreenTokens
     ) {
@@ -741,6 +763,9 @@ class ImportScreen : Screen {
         ) {
             ImportView(
                 screenModel = screenModel,
+                backupModel = backupModel,
+                backupState = backupState,
+                openBackup = openBackup,
                 scaffoldTokens = scaffoldTokens,
                 importTokens = importTokens,
                 modifier = Modifier
@@ -770,10 +795,6 @@ class ImportScreen : Screen {
         val colors = MaterialTheme.colorScheme
         val phase by importRepository.phase.collectAsState()
         val hasPending by importRepository.hasPendingEnrichment.collectAsState()
-        val importedCount by importRepository.importedCount.collectAsState()
-        val importedTotal by importRepository.importedTotal.collectAsState()
-        val enrichedCount by importRepository.enrichedCount.collectAsState()
-        val enrichedTotal by importRepository.enrichedTotal.collectAsState()
         val lastMessage by importRepository.lastMessage.collectAsState()
 
         val stagedCount by screenModel.stagedCount.collectAsState()
@@ -795,18 +816,6 @@ class ImportScreen : Screen {
                     compactBarStyle = false,
                     scaffoldTokens = scaffoldTokens,
                     importTokens = importTokens
-                )
-            }
-
-            if (phase != ImportPhase.IDLE) {
-                DesktopSyncProgressCard(
-                    phase = phase,
-                    importedCount = importedCount,
-                    importedTotal = importedTotal,
-                    enrichedCount = enrichedCount,
-                    enrichedTotal = enrichedTotal,
-                    lastMessage = lastMessage,
-                    onCancel = { importRepository.cancelAll() }
                 )
             }
 
@@ -1141,99 +1150,6 @@ class ImportScreen : Screen {
                     shape = RoundedCornerShape(14.dp)
                 ) {
                     Text("Continue enrichment", fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-    }
-
-    @Composable
-    private fun DesktopSyncProgressCard(
-        phase: ImportPhase,
-        importedCount: Int,
-        importedTotal: Int,
-        enrichedCount: Int,
-        enrichedTotal: Int,
-        lastMessage: String?,
-        onCancel: () -> Unit
-    ) {
-        val colors = MaterialTheme.colorScheme
-        val importedProgress = if (importedTotal > 0) {
-            importedCount.toFloat() / importedTotal.toFloat()
-        } else {
-            0f
-        }
-        val enrichedProgress = if (enrichedTotal > 0) {
-            enrichedCount.toFloat() / enrichedTotal.toFloat()
-        } else {
-            0f
-        }
-
-        Surface(
-            color = colors.surfaceVariant,
-            shape = RoundedCornerShape(20.dp),
-            tonalElevation = 2.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = when (phase) {
-                            ImportPhase.IMPORTING -> "Importing"
-                            ImportPhase.ENRICHING -> "Enriching from TMDb"
-                            ImportPhase.IDLE -> "Idle"
-                        },
-                        fontWeight = FontWeight.Bold,
-                        color = colors.onSurface
-                    )
-
-                    TextButton(onClick = onCancel) {
-                        Text("Cancel", color = colors.error)
-                    }
-                }
-
-                if (importedTotal > 0) {
-                    Text(
-                        "Imported: $importedCount / $importedTotal",
-                        color = colors.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    LinearProgressIndicator(
-                        progress = { importedProgress },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = colors.primary,
-                        trackColor = colors.surface,
-                        strokeCap = ProgressIndicatorDefaults.LinearStrokeCap,
-                    )
-                }
-
-                if (enrichedTotal > 0) {
-                    Text(
-                        "Processed: $enrichedCount / $enrichedTotal",
-                        color = colors.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    LinearProgressIndicator(
-                        progress = { enrichedProgress },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = colors.secondary,
-                        trackColor = colors.surface,
-                        strokeCap = ProgressIndicatorDefaults.LinearStrokeCap,
-                    )
-                }
-
-                if (!lastMessage.isNullOrBlank()) {
-                    Text(
-                        lastMessage,
-                        color = colors.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall
-                    )
                 }
             }
         }

@@ -1,0 +1,18 @@
+ALTER TABLE BackupMergeRecord ADD COLUMN applied INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE BackupMergeMovieMap (
+    recordKey TEXT NOT NULL PRIMARY KEY,
+    movieStableId TEXT NOT NULL,
+    added INTEGER NOT NULL
+);
+
+CREATE TABLE BackupMergeListMap (
+    recordKey TEXT NOT NULL PRIMARY KEY,
+    listStableId TEXT NOT NULL
+);
+
+CREATE TABLE BackupMergeDeferredChange (
+    kind TEXT NOT NULL,
+    stableId TEXT NOT NULL,
+    PRIMARY KEY(kind, stableId)
+);

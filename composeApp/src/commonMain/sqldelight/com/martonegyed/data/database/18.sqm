@@ -1,0 +1,7 @@
+CREATE TABLE ViewingMutationPending (
+    logStableId TEXT NOT NULL PRIMARY KEY,
+    sequence INTEGER NOT NULL,
+    operationId TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+    payload TEXT,
+    issue TEXT
+);

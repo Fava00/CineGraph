@@ -1,0 +1,37 @@
+CREATE TABLE TmdbEnrichmentState (
+    movieStableId TEXT NOT NULL PRIMARY KEY REFERENCES MovieEntity(stableId) ON DELETE CASCADE,
+    tmdbId TEXT NOT NULL,
+    completed INTEGER NOT NULL DEFAULT 0,
+    retryAfter INTEGER NOT NULL DEFAULT 0
+);
+
+markComplete:
+INSERT OR REPLACE INTO TmdbEnrichmentState(movieStableId,tmdbId,completed,retryAfter)
+SELECT stableId,:tmdbId,1,0 FROM MovieEntity WHERE id=:movieId;
+
+retryLater:
+INSERT OR REPLACE INTO TmdbEnrichmentState(movieStableId,tmdbId,completed,retryAfter)
+VALUES(:movieStableId,:tmdbId,0,:retryAfter);
+
+pending:
+SELECT m.id,m.stableId,m.tmdbId
+FROM MovieEntity m JOIN WatchlistIdentity w ON w.movieStableId=m.stableId
+JOIN LibraryMovieEntity l ON l.movieId=m.id
+LEFT JOIN TmdbEnrichmentState e ON e.movieStableId=m.stableId AND e.tmdbId=m.tmdbId
+WHERE CAST(m.tmdbId AS INTEGER)>0 AND (l.inWatchlist=1 OR l.isWatched=1)
+AND COALESCE(e.completed,0)=0
+AND m.overview IS NULL AND m.runtimeMinutes IS NULL AND m.genres IS NULL AND m.originalTitle IS NULL
+AND COALESCE(e.retryAfter,0)<=:now
+ORDER BY m.id LIMIT 40;
+
+pendingCount:
+SELECT count(*)
+FROM MovieEntity m JOIN WatchlistIdentity w ON w.movieStableId=m.stableId
+JOIN LibraryMovieEntity l ON l.movieId=m.id
+LEFT JOIN TmdbEnrichmentState e ON e.movieStableId=m.stableId AND e.tmdbId=m.tmdbId
+WHERE CAST(m.tmdbId AS INTEGER)>0 AND (l.inWatchlist=1 OR l.isWatched=1)
+AND COALESCE(e.completed,0)=0
+AND m.overview IS NULL AND m.runtimeMinutes IS NULL AND m.genres IS NULL AND m.originalTitle IS NULL;
+
+alreadyComplete:
+SELECT count(*) FROM TmdbEnrichmentState WHERE movieStableId=:movieStableId AND tmdbId=:tmdbId AND completed=1;

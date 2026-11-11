@@ -1,0 +1,26 @@
+CREATE TABLE ViewingDeletedResolutionQueue (
+    recordKey TEXT NOT NULL PRIMARY KEY,
+    operationId TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+    dirtySequence INTEGER,
+    localSnapshot TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
+DROP TRIGGER viewing_log_delete;
+DROP TRIGGER viewing_movie_delete;
+DROP TRIGGER viewing_library_unwatch;
+CREATE TRIGGER viewing_log_delete BEFORE DELETE ON MovieLogEntity
+WHEN EXISTS(SELECT 1 FROM WatchlistSyncControl WHERE suppressed=0)
+BEGIN
+    INSERT OR IGNORE INTO ViewingLocalDeletion(recordKey) VALUES('log:'||old.stableId);
+END;
+CREATE TRIGGER viewing_movie_delete BEFORE DELETE ON MovieEntity
+WHEN EXISTS(SELECT 1 FROM WatchlistSyncControl WHERE suppressed=0)
+BEGIN
+    INSERT OR IGNORE INTO ViewingLocalDeletion(recordKey) VALUES('movie:'||old.stableId);
+END;
+CREATE TRIGGER viewing_library_unwatch AFTER UPDATE OF isWatched ON LibraryMovieEntity
+WHEN new.isWatched=0 AND old.isWatched=1 AND EXISTS(SELECT 1 FROM WatchlistSyncControl WHERE suppressed=0)
+BEGIN
+    INSERT OR IGNORE INTO ViewingLocalDeletion(recordKey)
+    SELECT 'movie:'||stableId FROM MovieEntity WHERE id=new.movieId;
+END;

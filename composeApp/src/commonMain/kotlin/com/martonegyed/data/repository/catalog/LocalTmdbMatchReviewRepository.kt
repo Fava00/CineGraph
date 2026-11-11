@@ -38,10 +38,11 @@ class LocalTmdbMatchReviewRepository(
     private val database: CineGraphDatabase,
     private val api: TmdbApiService,
     private val detailsRepository: SqlDelightMovieDetailsRepository,
-    private val dispatcher: CoroutineDispatcher = Dispatchers.Default
+    private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    parentJob: kotlinx.coroutines.Job? = null
 ) : TmdbMatchReviewRepository {
     private val json = Json { ignoreUnknownKeys = true }
-    private val preparationScope = CoroutineScope(SupervisorJob() + dispatcher)
+    private val preparationScope = CoroutineScope(SupervisorJob(parentJob) + dispatcher + com.martonegyed.data.remote.TmdbBulkRequest)
     private val requests = Channel<Unit>(Channel.CONFLATED)
     private val _preparation = MutableStateFlow(SuggestionPreparation())
     override val suggestionPreparation = _preparation.asStateFlow()

@@ -4,8 +4,7 @@ import com.martonegyed.domain.model.MovieCollectionRow
 import com.martonegyed.domain.model.MovieFilterType
 import com.martonegyed.domain.model.MovieListType
 import com.martonegyed.domain.repository.MovieCollectionRepository
-import cafe.adriel.voyager.core.model.ScreenModel
-import cafe.adriel.voyager.core.model.screenModelScope
+import com.martonegyed.presentation.account.LibraryScreenModel
 import com.martonegyed.presentation.analytics.StatRange
 import com.martonegyed.presentation.components.common.CollectionEntityType
 import com.martonegyed.presentation.screens.movies.CollectionType.*
@@ -29,8 +28,9 @@ enum class CollectionType(val title: String) {
 }
 
 class MovieCollectionScreenModel(
-    private val repository: MovieCollectionRepository
-) : ScreenModel {
+    private val repository: MovieCollectionRepository,
+    parentJob: kotlinx.coroutines.Job? = null
+) : LibraryScreenModel(parentJob) {
     private sealed interface CollectionRequest {
         object Library : CollectionRequest
         object Watchlist : CollectionRequest
@@ -101,6 +101,7 @@ class MovieCollectionScreenModel(
     }
 
     override fun onDispose() {
+        super.onDispose()
         println("🐛 DEBUG MODEL: 🗑️ ScreenModel megsemmisítve (Kuka)!")
         super.onDispose()
     }

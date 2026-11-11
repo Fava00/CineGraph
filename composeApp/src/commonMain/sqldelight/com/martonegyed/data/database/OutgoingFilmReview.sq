@@ -1,0 +1,13 @@
+CREATE TABLE OutgoingFilmReviewChoice (
+    recordKey TEXT NOT NULL PRIMARY KEY,
+    operationId TEXT NOT NULL,
+    request TEXT NOT NULL,
+    candidate TEXT NOT NULL
+);
+
+item:
+SELECT * FROM OutgoingFilmReviewChoice WHERE recordKey=:recordKey;
+
+save:
+INSERT OR REPLACE INTO OutgoingFilmReviewChoice(recordKey,operationId,request,candidate)
+VALUES(:recordKey,:operationId,:request,:candidate);

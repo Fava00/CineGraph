@@ -98,6 +98,11 @@ class MovieDetailScreen(val movie: Movie) : Screen {
         var showMoreMenu by remember { mutableStateOf(false) }
         var showFullCrewSheet by remember { mutableStateOf(false) }
 
+        DisposableEffect(screenModel) {
+            screenModel.startPersonalStateObservation()
+            onDispose { screenModel.stopPersonalStateObservation() }
+        }
+
         LaunchedEffect(key) {
             screenModel.init(movie)
         }

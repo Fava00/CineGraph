@@ -1,0 +1,5 @@
+CREATE TABLE ViewingPersonalSeedControl (
+    id INTEGER NOT NULL PRIMARY KEY CHECK(id=1),
+    completed INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO ViewingPersonalSeedControl(id) VALUES(1);

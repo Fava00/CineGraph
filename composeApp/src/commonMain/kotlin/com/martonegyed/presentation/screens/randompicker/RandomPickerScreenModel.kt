@@ -1,7 +1,6 @@
 package com.martonegyed.presentation.screens.randompicker
 
-import cafe.adriel.voyager.core.model.ScreenModel
-import cafe.adriel.voyager.core.model.screenModelScope
+import com.martonegyed.presentation.account.LibraryScreenModel
 import com.martonegyed.domain.repository.MovieCollectionRepository
 import com.martonegyed.domain.model.Movie
 import kotlinx.coroutines.Job
@@ -17,8 +16,9 @@ data class RandomPickerUiState(
 )
 
 class RandomPickerScreenModel(
-    private val repository: MovieCollectionRepository
-) : ScreenModel {
+    private val repository: MovieCollectionRepository,
+    parentJob: kotlinx.coroutines.Job? = null
+) : LibraryScreenModel(parentJob) {
 
     private val _state = MutableStateFlow(RandomPickerUiState())
     val state = _state.asStateFlow()
@@ -54,6 +54,7 @@ class RandomPickerScreenModel(
     }
 
     override fun onDispose() {
+        super.onDispose()
         watchlistJob?.cancel()
         super.onDispose()
     }

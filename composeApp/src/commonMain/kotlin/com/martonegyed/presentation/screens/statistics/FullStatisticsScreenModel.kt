@@ -1,7 +1,6 @@
 package com.martonegyed.presentation.screens.statistics
 
-import cafe.adriel.voyager.core.model.ScreenModel
-import cafe.adriel.voyager.core.model.screenModelScope
+import com.martonegyed.presentation.account.LibraryScreenModel
 import com.martonegyed.domain.model.Movie
 import com.martonegyed.domain.repository.AnalyticsRepository
 import com.martonegyed.presentation.analytics.AnalyticsEntityAggregator
@@ -31,8 +30,9 @@ data class FullStatisticsState(
 
 class FullStatisticsScreenModel(
     private val repository: AnalyticsRepository,
-    private val calculationDispatcher: CoroutineDispatcher = Dispatchers.Default
-) : ScreenModel {
+    private val calculationDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    parentJob: kotlinx.coroutines.Job? = null
+) : LibraryScreenModel(parentJob) {
     private val _state = MutableStateFlow(FullStatisticsState())
     val state = _state.asStateFlow()
     private var observationJob: Job? = null
@@ -92,6 +92,7 @@ class FullStatisticsScreenModel(
     }
 
     override fun onDispose() {
+        super.onDispose()
         observationJob?.cancel()
         observationJob = null
         searchJob?.cancel()

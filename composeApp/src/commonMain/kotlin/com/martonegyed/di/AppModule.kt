@@ -33,6 +33,7 @@ import com.martonegyed.presentation.screens.collabSearch.CollabSearchScreenModel
 import com.martonegyed.presentation.screens.calendar.CalendarScreenModel
 import com.martonegyed.presentation.screens.details.MovieDetailScreenModel
 import com.martonegyed.presentation.screens.import.ImportScreenModel
+import com.martonegyed.presentation.screens.import.BackupRestoreModel
 import com.martonegyed.presentation.screens.search.MovieSearchScreenModel
 import com.martonegyed.presentation.screens.insights.InsightsScreenModel
 import com.martonegyed.domain.repository.DiscoveryManagerRepository
@@ -53,6 +54,9 @@ import kotlinx.serialization.json.Json
 import org.koin.dsl.module
 import org.koin.dsl.onClose
 import com.martonegyed.presentation.analytics.AnalyticsResultCache
+import com.martonegyed.presentation.account.LibraryLifetime
+import com.martonegyed.presentation.screens.statistics.StatisticsCache
+import com.martonegyed.presentation.screens.insights.InsightsCache
 import kotlin.time.ExperimentalTime
 
 @OptIn(ExperimentalTime::class)
@@ -71,7 +75,7 @@ val appModule = module {
                 })
             }
         }
-    }
+    }.onClose { it?.close() }
 
     single { CineGraphDatabase(get()) }
     single { CsvImportService() }
@@ -79,13 +83,15 @@ val appModule = module {
     single { MovieMetadataWriter(get()) }
     single {
         val suggestions = get<TmdbMatchReviewRepository>()
-        DataSyncManager(get(), get(), metadataWriter = get(), onUnmatched = suggestions::prepareSuggestions)
+        DataSyncManager(get(), get(), metadataWriter = get(), onUnmatched = suggestions::prepareSuggestions, parentJob = get<LibraryLifetime>().job)
     }
     single { SqlDelightAnalyticsRepository(get()) }.onClose { it?.close() }
     single<AnalyticsRepository> { get<SqlDelightAnalyticsRepository>() }
     single { AnalyticsResultCache() }
+    single { StatisticsCache() }
+    single { InsightsCache() }
     single<ImportRepository> { LocalImportRepository(get(), get(), get()) }
-    single<TmdbMatchReviewRepository> { LocalTmdbMatchReviewRepository(get(), get(), get()) }
+    single<TmdbMatchReviewRepository> { LocalTmdbMatchReviewRepository(get(), get(), get(), parentJob = get<LibraryLifetime>().job) }
     single<MovieSearchRepository> { LocalMovieSearchRepository(get(), get(), get()) }
     single<ExportRepository> { LocalExportRepository(get(), get(), get(), get(), api = get()) }
     single<MovieCollectionRepository> { SqlDelightMovieCollectionRepository(get()) }
@@ -103,22 +109,23 @@ val appModule = module {
 
 
 
-    factory { ImportScreenModel(get(), get(), get()) }
-    factory { MovieSearchScreenModel(get()) }
-    factory { MovieCollectionScreenModel(get()) }
-    factory { MovieDetailScreenModel(get(), get()) }
-    factory { StatisticsScreenModel(get(), resultCache = get()) }
-    factory { FullStatisticsScreenModel(get()) }
-    factory { InsightsScreenModel(get(), resultCache = get()) }
-    factory { CalendarScreenModel(get()) }
-    factory { CollabSearchScreenModel(get()) }
-    factory { YearInReviewScreenModel(get(), resultCache = get()) }
-    factory { RandomPickerScreenModel(get()) }
-    factory { MoviePickerScreenModel(get()) }
+    factory { ImportScreenModel(get(), get(), get(), parentJob = get<LibraryLifetime>().job) }
+    factory { BackupRestoreModel(get(), get(), parentJob = get<LibraryLifetime>().job) }
+    factory { MovieSearchScreenModel(get(), parentJob = get<LibraryLifetime>().job) }
+    factory { MovieCollectionScreenModel(get(), parentJob = get<LibraryLifetime>().job) }
+    factory { MovieDetailScreenModel(get(), get(), parentJob = get<LibraryLifetime>().job) }
+    factory { StatisticsScreenModel(get(), resultCache = get(), screenCache = get(), parentJob = get<LibraryLifetime>().job) }
+    factory { FullStatisticsScreenModel(get(), parentJob = get<LibraryLifetime>().job) }
+    factory { InsightsScreenModel(get(), resultCache = get(), screenCache = get(), parentJob = get<LibraryLifetime>().job) }
+    factory { CalendarScreenModel(get(), parentJob = get<LibraryLifetime>().job) }
+    factory { CollabSearchScreenModel(get(), parentJob = get<LibraryLifetime>().job) }
+    factory { YearInReviewScreenModel(get(), resultCache = get(), parentJob = get<LibraryLifetime>().job) }
+    factory { RandomPickerScreenModel(get(), parentJob = get<LibraryLifetime>().job) }
+    factory { MoviePickerScreenModel(get(), parentJob = get<LibraryLifetime>().job) }
     factory { (request: MoviePickerRequest) ->
-        MoviePickerResultsScreenModel(request, get(), get())
+        MoviePickerResultsScreenModel(request, get(), get(), parentJob = get<LibraryLifetime>().job)
     }
     factory {
-        DiscoveryManagerScreenModel(repository = get())
+        DiscoveryManagerScreenModel(repository = get(), parentJob = get<LibraryLifetime>().job)
     }
 }

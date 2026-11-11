@@ -1,0 +1,7 @@
+CREATE TABLE ViewingBaselineBootstrap (
+    id INTEGER NOT NULL PRIMARY KEY CHECK(id=1),
+    cursor INTEGER NOT NULL DEFAULT 0,
+    target INTEGER,
+    complete INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO ViewingBaselineBootstrap(id) VALUES(1);

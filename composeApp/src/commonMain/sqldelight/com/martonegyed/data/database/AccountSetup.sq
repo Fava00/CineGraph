@@ -1,0 +1,64 @@
+CREATE TABLE AccountSetup (
+    id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+    guestChoice TEXT NOT NULL
+);
+
+readGuestChoice:
+SELECT guestChoice FROM AccountSetup WHERE id = 1;
+
+saveGuestChoice:
+INSERT OR REPLACE INTO AccountSetup(id, guestChoice) VALUES (1, :guestChoice);
+
+guestContentCount:
+SELECT (SELECT count(*) FROM LibraryMovieEntity) + (SELECT count(*) FROM MovieLogEntity) +
+    (SELECT count(*) FROM CustomList) + (SELECT count(*) FROM DiscoveryIgnoredEntity);
+
+backupPreviewMovies:
+SELECT id, stableId, name, year, tmdbId, imdbId, letterboxdUri FROM MovieEntity;
+
+movieForBackupMerge:
+SELECT * FROM MovieWithLibraryState WHERE stableId = :stableId;
+
+backupMovieStableId:
+SELECT stableId FROM MovieEntity WHERE id = :id;
+
+matchingMovies:
+SELECT * FROM MovieWithLibraryState
+WHERE stableId = :stableId
+    OR (imdbId IS NOT NULL AND imdbId = :imdbId)
+    OR (letterboxdUri IS NOT NULL AND letterboxdUri = :letterboxdUri)
+    OR (tmdbId IS NOT NULL AND tmdbId = :tmdbId);
+
+logByIdentity:
+SELECT * FROM MovieLogEntity WHERE stableId = :stableId;
+
+nextMovieId:
+SELECT COALESCE(MAX(id), 0) + 1 FROM MovieEntity;
+
+nextLogId:
+SELECT COALESCE(MAX(id), 0) + 1 FROM MovieLogEntity;
+
+nextListId:
+SELECT COALESCE(MAX(id), 0) + 1 FROM CustomList;
+
+matchingLists:
+SELECT * FROM CustomList WHERE stableId = :stableId OR name = :name;
+
+listByStableId:
+SELECT * FROM CustomList WHERE stableId = :stableId;
+
+mergeLibraryState {
+INSERT OR IGNORE INTO LibraryMovieEntity(movieId, stableId, isWatched, inWatchlist, addedDate)
+VALUES (:movieId, :stableId, :isWatched, :inWatchlist, :addedDate);
+UPDATE LibraryMovieEntity SET
+    isWatched = MAX(isWatched, :isWatched),
+    inWatchlist = MAX(inWatchlist, :inWatchlist),
+    addedDate = COALESCE(addedDate, :addedDate)
+WHERE movieId = :movieId;
+}
+
+mergeListEntry:
+INSERT OR IGNORE INTO ListEntry(listId, movieId) VALUES (:listId, :movieId);
+
+ignoredExists:
+SELECT count(*) FROM DiscoveryIgnoredEntity WHERE tmdbId = :tmdbId;

@@ -15,6 +15,7 @@ interface ImportRepository {
     val enrichedCount: StateFlow<Int>
     val enrichedTotal: StateFlow<Int>
     val lastMessage: StateFlow<String?>
+    val lastError: StateFlow<String?>
     val hasPendingEnrichment: StateFlow<Boolean>
     val resumePromptShown: StateFlow<Boolean>
 

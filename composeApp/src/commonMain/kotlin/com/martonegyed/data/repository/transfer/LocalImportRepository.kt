@@ -24,6 +24,7 @@ class LocalImportRepository(
     override val enrichedCount = manager.enrichedCount.asStateFlow()
     override val enrichedTotal = manager.enrichedTotal.asStateFlow()
     override val lastMessage = manager.lastMessage.asStateFlow()
+    override val lastError = manager.lastError.asStateFlow()
     override val hasPendingEnrichment = manager.hasPendingEnrichment.asStateFlow()
     override val resumePromptShown = manager.resumePromptShown.asStateFlow()
 

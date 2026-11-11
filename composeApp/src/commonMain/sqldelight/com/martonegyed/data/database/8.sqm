@@ -1,0 +1,4 @@
+CREATE TABLE AccountSetup (
+    id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+    guestChoice TEXT NOT NULL
+);

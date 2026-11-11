@@ -10,9 +10,15 @@ import com.martonegyed.domain.model.MovieLog
 import com.martonegyed.domain.model.Person
 import com.martonegyed.domain.model.SimilarMovie
 import com.martonegyed.domain.repository.MovieDetailsRepository
+import com.martonegyed.domain.repository.MoviePersonalState
+import app.cash.sqldelight.coroutines.asFlow
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
 
 class SqlDelightMovieDetailsRepository(
@@ -27,10 +33,25 @@ class SqlDelightMovieDetailsRepository(
     }
 
     override suspend fun getLogs(movieId: Long): List<MovieLog> = withContext(dispatcher) {
+        readLogs(movieId)
+    }
+
+    override fun observePersonalState(movieId: Long): Flow<MoviePersonalState?> =
+        database.movieEntityQueries.getMoviePersonalState(movieId).asFlow().conflate().map {
+            withContext(dispatcher) {
+                database.movieEntityQueries.transactionWithResult {
+                    val row = database.movieEntityQueries.getMoviePersonalState(movieId).executeAsOneOrNull()
+                        ?: return@transactionWithResult null
+                    MoviePersonalState(readLogs(movieId), row.rating, row.watchedDate,
+                        row.inWatchlist == 1L, row.addedDate, row.isRewatch == 1L)
+                }
+            }
+        }.distinctUntilChanged()
+
+    private fun readLogs(movieId: Long): List<MovieLog> =
         database.movieEntityQueries.getLogsForMovie(movieId).executeAsList().map {
             MovieLog(it.id, it.watchedDate, it.rating, it.review, it.isRewatch == 1L, it.ratedDate, it.createdAt, it.sourceType, it.stableId)
         }
-    }
 
     override suspend fun resolveMovie(movie: Movie): Movie? = withContext(dispatcher) {
         val tmdbId = movie.tmdbId?.takeIf { it > 0 }

@@ -1,0 +1,24 @@
+CREATE TABLE ViewingFilmRestoreQueue (
+    recordKey TEXT NOT NULL PRIMARY KEY,
+    operationId TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+    originalPayload TEXT NOT NULL,
+    request TEXT NOT NULL
+);
+
+insertRequest:
+INSERT INTO ViewingFilmRestoreQueue(recordKey,originalPayload,request) VALUES(:recordKey,:originalPayload,:request);
+
+updateRequest:
+UPDATE ViewingFilmRestoreQueue SET request=:request WHERE recordKey=:recordKey;
+
+item:
+SELECT * FROM ViewingFilmRestoreQueue WHERE recordKey=:recordKey;
+
+next:
+SELECT * FROM ViewingFilmRestoreQueue ORDER BY recordKey LIMIT 1;
+
+finish:
+DELETE FROM ViewingFilmRestoreQueue WHERE recordKey=:recordKey;
+
+countQueued:
+SELECT count(*) FROM ViewingFilmRestoreQueue;

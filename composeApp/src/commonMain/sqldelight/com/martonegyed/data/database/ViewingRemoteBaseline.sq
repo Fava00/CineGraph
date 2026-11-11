@@ -1,0 +1,16 @@
+CREATE TABLE ViewingRemoteBaseline (
+    logStableId TEXT NOT NULL PRIMARY KEY,
+    version INTEGER NOT NULL CHECK(version > 0),
+    snapshot TEXT NOT NULL
+);
+
+save {
+INSERT OR IGNORE INTO ViewingRemoteBaseline(logStableId,version,snapshot) VALUES(:logStableId,:version,:snapshot);
+UPDATE ViewingRemoteBaseline SET version=:version,snapshot=:snapshot WHERE logStableId=:logStableId AND version<:version;
+}
+
+get:
+SELECT * FROM ViewingRemoteBaseline WHERE logStableId=:logStableId;
+
+remove:
+DELETE FROM ViewingRemoteBaseline WHERE logStableId=:logStableId;

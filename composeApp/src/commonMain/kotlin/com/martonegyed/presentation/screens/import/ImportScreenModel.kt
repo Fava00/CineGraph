@@ -1,7 +1,6 @@
 package com.martonegyed.presentation.screens.import
 
-import cafe.adriel.voyager.core.model.ScreenModel
-import cafe.adriel.voyager.core.model.screenModelScope
+import com.martonegyed.presentation.account.LibraryScreenModel
 import com.martonegyed.domain.model.StagedMovie
 import com.martonegyed.domain.model.CsvImportType
 import com.martonegyed.domain.model.CsvImportAssessment
@@ -113,7 +112,8 @@ class ImportScreenModel(
     private val importRepository: ImportRepository,
     private val exportRepository: ExportRepository,
     private val matchReviewRepository: TmdbMatchReviewRepository,
-) : ScreenModel {
+    parentJob: kotlinx.coroutines.Job? = null
+) : LibraryScreenModel(parentJob) {
 
     private data class SourcePayload(
         val platform: String,

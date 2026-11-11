@@ -1,7 +1,6 @@
 package com.martonegyed.presentation.screens.statistics
 
-import cafe.adriel.voyager.core.model.ScreenModel
-import cafe.adriel.voyager.core.model.screenModelScope
+import com.martonegyed.presentation.account.LibraryScreenModel
 import com.martonegyed.domain.model.Movie
 import com.martonegyed.presentation.analytics.AnalyticsEntityAggregator
 import com.martonegyed.presentation.analytics.AnalyticsFilters
@@ -61,7 +60,7 @@ data class StatisticsState(
     val rows: List<EntityRow> = emptyList()
 )
 
-object StatisticsCache {
+class StatisticsCache {
     var lastState: StatisticsState? = null
 }
 
@@ -85,8 +84,10 @@ private data class StatisticsRows(val period: StatisticsPeriod, val type: StatEn
 class StatisticsScreenModel(
     private val analyticsRepository: AnalyticsRepository,
     private val calculationDispatcher: CoroutineDispatcher = Dispatchers.Default,
-    private val resultCache: AnalyticsResultCache = AnalyticsResultCache()
-) : ScreenModel {
+    private val resultCache: AnalyticsResultCache = AnalyticsResultCache(),
+    private val screenCache: StatisticsCache = StatisticsCache(),
+    parentJob: kotlinx.coroutines.Job? = null
+) : LibraryScreenModel(parentJob) {
     private val _state = MutableStateFlow(StatisticsState())
     val state = _state.asStateFlow()
     private var snapshot: AnalyticsSnapshot? = null
@@ -95,7 +96,7 @@ class StatisticsScreenModel(
     private val calculationMutex = Mutex()
 
     init {
-        StatisticsCache.lastState?.let { _state.value = it.copy(isLoading = true) }
+        screenCache.lastState?.let { _state.value = it.copy(isLoading = true) }
         observationJob = screenModelScope.launch {
             analyticsRepository.observeSnapshots().collect { source ->
                 snapshot = source
@@ -107,6 +108,7 @@ class StatisticsScreenModel(
     }
 
     override fun onDispose() {
+        super.onDispose()
         observationJob?.cancel()
         observationJob = null
         calculationJob?.cancel()
@@ -141,7 +143,7 @@ class StatisticsScreenModel(
                 withContext(calculationDispatcher) { compute(source, input) }
             }
             _state.value = result
-            StatisticsCache.lastState = result
+            screenCache.lastState = result
         }
     }
 

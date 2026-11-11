@@ -1,0 +1,205 @@
+CREATE TABLE BackupMergeSession (
+    id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+    version INTEGER NOT NULL,
+    state TEXT NOT NULL
+);
+
+CREATE TABLE BackupMergeRecord (
+    kind TEXT NOT NULL,
+    recordKey TEXT NOT NULL,
+    stableId TEXT,
+    movieKey TEXT,
+    listKey TEXT,
+    payload TEXT NOT NULL,
+    applied INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(kind, recordKey),
+    UNIQUE(kind, stableId)
+);
+
+CREATE TABLE BackupMergeMovieMap (
+    recordKey TEXT NOT NULL PRIMARY KEY,
+    movieStableId TEXT NOT NULL,
+    added INTEGER NOT NULL
+);
+
+CREATE TABLE BackupMergeListMap (
+    recordKey TEXT NOT NULL PRIMARY KEY,
+    listStableId TEXT NOT NULL
+);
+
+CREATE TABLE BackupMergeDeferredChange (
+    kind TEXT NOT NULL,
+    stableId TEXT NOT NULL,
+    PRIMARY KEY(kind, stableId)
+);
+
+CREATE TABLE BackupMergeReview (
+    kind TEXT NOT NULL,
+    recordKey TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    decision TEXT,
+    PRIMARY KEY(kind, recordKey),
+    FOREIGN KEY(kind, recordKey) REFERENCES BackupMergeRecord(kind, recordKey) ON DELETE CASCADE
+);
+
+CREATE TABLE BackupLogDecision (
+    backupStableId TEXT NOT NULL,
+    snapshot TEXT NOT NULL,
+    localStableId TEXT NOT NULL,
+    choice TEXT NOT NULL,
+    PRIMARY KEY(backupStableId, snapshot)
+);
+
+CREATE TABLE BackupListDecision (
+    backupStableId TEXT NOT NULL,
+    backupName TEXT NOT NULL,
+    localStableId TEXT NOT NULL,
+    PRIMARY KEY(backupStableId, backupName)
+);
+
+CREATE TABLE BackupMovieDecision (
+    backupStableId TEXT NOT NULL,
+    identitySnapshot TEXT NOT NULL,
+    localStableId TEXT NOT NULL,
+    localSnapshot TEXT NOT NULL,
+    PRIMARY KEY(backupStableId, identitySnapshot)
+);
+
+session:
+SELECT * FROM BackupMergeSession WHERE id = 1;
+
+createSession:
+INSERT INTO BackupMergeSession(id, version, state) VALUES (1, :version, :state);
+
+setState:
+UPDATE BackupMergeSession SET state = :state WHERE id = 1;
+
+insertRecord:
+INSERT INTO BackupMergeRecord(kind, recordKey, stableId, movieKey, listKey, payload)
+VALUES (:kind, :recordKey, :stableId, :movieKey, :listKey, :payload);
+
+missingMovies:
+SELECT count(*) FROM BackupMergeRecord r WHERE r.movieKey IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM BackupMergeRecord m WHERE m.kind = 'movies' AND m.recordKey = r.movieKey
+);
+
+missingLists:
+SELECT count(*) FROM BackupMergeRecord r WHERE r.listKey IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM BackupMergeRecord l WHERE l.kind = 'customLists' AND l.recordKey = r.listKey
+);
+
+countRecords:
+SELECT count(*) FROM BackupMergeRecord WHERE kind = :kind;
+
+countPendingRecords:
+SELECT count(*) FROM BackupMergeRecord WHERE applied = 0;
+
+countReviews:
+SELECT count(*) FROM BackupMergeReview;
+
+records:
+SELECT * FROM BackupMergeRecord WHERE kind = :kind ORDER BY recordKey;
+
+recordsAfter:
+SELECT rowid AS rowId, recordKey, payload FROM BackupMergeRecord WHERE kind = :kind AND rowid > :afterRowId
+ORDER BY rowid LIMIT 500;
+
+pendingAfter:
+SELECT rowid AS rowId, * FROM BackupMergeRecord WHERE kind = :kind AND applied = 0 AND rowid > :afterRowId
+ORDER BY rowid LIMIT 500;
+
+markApplied:
+UPDATE BackupMergeRecord SET applied = 1 WHERE kind = :kind AND recordKey = :recordKey;
+
+hasReview:
+SELECT count(*) FROM BackupMergeReview WHERE kind = :kind AND recordKey = :recordKey;
+
+saveMovieMap:
+INSERT INTO BackupMergeMovieMap(recordKey, movieStableId, added) VALUES (:recordKey, :movieStableId, :added);
+
+movieMap:
+SELECT * FROM BackupMergeMovieMap WHERE recordKey = :recordKey;
+
+saveListMap:
+INSERT INTO BackupMergeListMap(recordKey, listStableId) VALUES (:recordKey, :listStableId);
+
+listMap:
+SELECT * FROM BackupMergeListMap WHERE recordKey = :recordKey;
+
+deferChange:
+INSERT OR IGNORE INTO BackupMergeDeferredChange(kind, stableId) VALUES (:kind, :stableId);
+
+deferredChanges:
+SELECT * FROM BackupMergeDeferredChange ORDER BY kind, stableId;
+
+deferredByKind:
+SELECT stableId FROM BackupMergeDeferredChange WHERE kind = :kind ORDER BY stableId;
+
+deferredViewingCount:
+SELECT count(*) FROM BackupMergeDeferredChange d WHERE d.kind = 'watched'
+OR (d.kind = 'log' AND NOT EXISTS(SELECT 1 FROM ViewingIncomingReview r WHERE r.recordKey='log:'||d.stableId));
+
+hasDeferred:
+SELECT count(*) FROM BackupMergeDeferredChange WHERE kind = :kind AND stableId = :stableId;
+
+deferredWatchlistCount:
+SELECT count(*) FROM BackupMergeDeferredChange WHERE kind = 'watchlist';
+
+removeDeferred:
+DELETE FROM BackupMergeDeferredChange WHERE kind = :kind AND stableId = :stableId;
+
+reviews:
+SELECT r.kind, r.recordKey, r.reason, r.decision, b.payload
+FROM BackupMergeReview r JOIN BackupMergeRecord b ON b.kind = r.kind AND b.recordKey = r.recordKey
+ORDER BY r.kind, r.recordKey;
+
+putReview:
+INSERT OR IGNORE INTO BackupMergeReview(kind, recordKey, reason, decision)
+VALUES (:kind, :recordKey, :reason, NULL);
+
+decideReview:
+UPDATE BackupMergeReview SET decision = :decision WHERE kind = :kind AND recordKey = :recordKey;
+
+removeReview:
+DELETE FROM BackupMergeReview WHERE kind = :kind AND recordKey = :recordKey;
+
+logDecision:
+SELECT * FROM BackupLogDecision WHERE backupStableId = :backupStableId AND snapshot = :snapshot;
+
+saveLogDecision:
+INSERT OR REPLACE INTO BackupLogDecision(backupStableId, snapshot, localStableId, choice)
+VALUES (:backupStableId, :snapshot, :localStableId, :choice);
+
+listDecision:
+SELECT * FROM BackupListDecision WHERE backupStableId = :backupStableId AND backupName = :backupName;
+
+saveListDecision:
+INSERT OR REPLACE INTO BackupListDecision(backupStableId, backupName, localStableId)
+VALUES (:backupStableId, :backupName, :localStableId);
+
+movieDecision:
+SELECT * FROM BackupMovieDecision WHERE backupStableId = :backupStableId AND identitySnapshot = :identitySnapshot;
+
+saveMovieDecision:
+INSERT OR REPLACE INTO BackupMovieDecision(backupStableId, identitySnapshot, localStableId, localSnapshot)
+VALUES (:backupStableId, :identitySnapshot, :localStableId, :localSnapshot);
+
+clearLogReviewsForMovie:
+DELETE FROM BackupMergeReview WHERE kind = 'logs' AND recordKey IN (
+    SELECT recordKey FROM BackupMergeRecord WHERE kind = 'logs' AND movieKey = :movieKey AND applied = 0
+);
+
+clearReviews:
+DELETE FROM BackupMergeReview;
+
+clearRecords:
+DELETE FROM BackupMergeRecord;
+
+clearMovieMap:
+DELETE FROM BackupMergeMovieMap;
+
+clearListMap:
+DELETE FROM BackupMergeListMap;
+
+clearSession:
+DELETE FROM BackupMergeSession WHERE id = 1;

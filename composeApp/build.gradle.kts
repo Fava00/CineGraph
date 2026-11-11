@@ -19,6 +19,19 @@ if (localPropertiesFile.exists()) {
     localProperties.load(FileInputStream(localPropertiesFile))
 }
 val tmdbKey: String? = localProperties.getProperty("TMDB_API_KEY")
+val supabaseUrl = localProperties.getProperty("SUPABASE_URL", "").trim().removeSuffix("/")
+val supabasePublishableKey = localProperties.getProperty("SUPABASE_PUBLISHABLE_KEY", "").trim()
+require(supabaseUrl.isEmpty() == supabasePublishableKey.isEmpty()) {
+    "Set both SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY, or leave both unset for guest-only builds."
+}
+if (supabaseUrl.isNotEmpty()) {
+    require(Regex("https://[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?").matches(supabaseUrl)) {
+        "SUPABASE_URL must be an HTTPS project origin without a path, query, or credentials."
+    }
+    require(Regex("sb_publishable_[A-Za-z0-9_-]+").matches(supabasePublishableKey)) {
+        "SUPABASE_PUBLISHABLE_KEY must be a publishable key. Secret, service-role, and legacy JWT keys are not accepted."
+    }
+}
 
 kotlin {
     androidTarget {
@@ -47,6 +60,9 @@ kotlin {
             implementation(libs.ktor.client.okhttp)
         }
         commonMain.dependencies {
+            implementation(libs.supabase.auth)
+            implementation(libs.supabase.postgrest)
+            implementation(libs.supabase.realtime)
             implementation(libs.kotlinx.datetime)
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)
@@ -82,6 +98,7 @@ kotlin {
         }
 
         iosMain.dependencies {
+            implementation(libs.settings)
             implementation(libs.sqldelight.native)
             implementation(libs.ktor.client.darwin)
             implementation(libs.kermit)
@@ -99,6 +116,7 @@ kotlin {
 
         val desktopMain by getting {
             dependencies {
+                implementation(libs.jna.platform)
                 implementation(compose.desktop.currentOs)
                 implementation(libs.sqldelight.sqlite.driver)
                 implementation(libs.ktor.client.java)
@@ -131,13 +149,18 @@ android {
             isMinifyEnabled = false
         }
     }
+    buildFeatures {
+        buildConfig = true
+    }
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
 }
 
 dependencies {
+    coreLibraryDesugaring(libs.desugar.jdk.libs)
     debugImplementation(libs.compose.uiTooling)
 }
 
@@ -146,6 +169,8 @@ buildkonfig {
 
     defaultConfigs {
         buildConfigField(com.codingfeline.buildkonfig.compiler.FieldSpec.Type.STRING, "TMDB_API_KEY", tmdbKey)
+        buildConfigField(com.codingfeline.buildkonfig.compiler.FieldSpec.Type.STRING, "SUPABASE_URL", supabaseUrl)
+        buildConfigField(com.codingfeline.buildkonfig.compiler.FieldSpec.Type.STRING, "SUPABASE_PUBLISHABLE_KEY", supabasePublishableKey)
     }
 }
 

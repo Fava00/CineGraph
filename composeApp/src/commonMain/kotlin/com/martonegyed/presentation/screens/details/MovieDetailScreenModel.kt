@@ -1,7 +1,6 @@
 package com.martonegyed.presentation.screens.details
 
-import cafe.adriel.voyager.core.model.ScreenModel
-import cafe.adriel.voyager.core.model.screenModelScope
+import com.martonegyed.presentation.account.LibraryScreenModel
 import com.martonegyed.core.AppLogger
 import com.martonegyed.domain.model.Movie
 import com.martonegyed.domain.model.MovieLog
@@ -14,12 +13,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 class MovieDetailScreenModel(
     private val repository: MovieDetailsRepository,
-    private val logRepository: MovieLogRepository
-) : ScreenModel {
+    private val logRepository: MovieLogRepository,
+    parentJob: kotlinx.coroutines.Job? = null
+) : LibraryScreenModel(parentJob) {
     private val _movie = MutableStateFlow<Movie?>(null)
     val movie = _movie.asStateFlow()
 
@@ -49,6 +50,9 @@ class MovieDetailScreenModel(
     private val _wasRemoved = MutableStateFlow(false)
     val wasRemoved = _wasRemoved.asStateFlow()
     private var enrichmentJob: Job? = null
+    private var personalStateJob: Job? = null
+    private var observedMovieId: Long? = null
+    private var personalStateActive = true
 
     fun openLogEntry(mode: MovieLogEntryMode) {
         if (_isSavingLog.value) return
@@ -89,7 +93,7 @@ class MovieDetailScreenModel(
                     MovieLogEntryMode.VIEWING -> logRepository.addViewing(movie.id.toLong(), ManualMovieLog(watchedDate, rating, review))
                     MovieLogEntryMode.RATING -> logRepository.rateMovie(movie.id.toLong(), requireNotNull(rating) { "Choose a rating." })
                     MovieLogEntryMode.EDIT -> logRepository.updateLog(movie.id.toLong(), requireNotNull(editing).id,
-                        ManualMovieLog(watchedDate, rating, review, ratedDate))
+                        ManualMovieLog(watchedDate, rating, review, ratedDate), editing)
                 }
                 reloadMovie(movie.id.toLong())
                 _logEntryMode.value = null
@@ -110,8 +114,49 @@ class MovieDetailScreenModel(
     }
 
     private suspend fun reloadMovie(movieId: Long) {
-        _movie.value = repository.getMovie(movieId) ?: _movie.value
-        _logs.value = repository.getLogs(movieId)
+        val refreshed = repository.getMovie(movieId)
+        if (refreshed != null) {
+            _movie.update { current ->
+                if (current?.id == refreshed.id && observedMovieId == movieId) refreshed.copy(
+                    rating = current.rating, watchedDate = current.watchedDate, inWatchlist = current.inWatchlist,
+                    addedDate = current.addedDate, isRewatch = current.isRewatch
+                ) else refreshed
+            }
+        }
+        observePersonalState(movieId)
+    }
+
+    private fun observePersonalState(movieId: Long) {
+        if (!personalStateActive || movieId <= 0 || (observedMovieId == movieId && personalStateJob?.isActive == true)) return
+        personalStateJob?.cancel()
+        observedMovieId = movieId
+        personalStateJob = screenModelScope.launch {
+            repository.observePersonalState(movieId).collect { personal ->
+                if (personal == null) {
+                    _logs.value = emptyList()
+                } else {
+                    _logs.value = personal.logs
+                    _movie.update { current ->
+                        current?.takeIf { it.id.toLong() == movieId }?.copy(
+                            rating = personal.rating, watchedDate = personal.watchedDate,
+                            inWatchlist = personal.inWatchlist, addedDate = personal.addedDate, isRewatch = personal.isRewatch
+                        ) ?: current
+                    }
+                }
+            }
+        }
+    }
+
+    fun startPersonalStateObservation() {
+        personalStateActive = true
+        _movie.value?.id?.toLong()?.let(::observePersonalState)
+    }
+
+    fun stopPersonalStateObservation() {
+        personalStateActive = false
+        personalStateJob?.cancel()
+        personalStateJob = null
+        observedMovieId = null
     }
 
     fun init(initialMovie: Movie) {
@@ -119,6 +164,7 @@ class MovieDetailScreenModel(
             val fullMovie = repository.resolveMovie(initialMovie) ?: initialMovie
             _movie.value = fullMovie
             _logs.value = repository.getLogs(fullMovie.id.toLong())
+            observePersonalState(fullMovie.id.toLong())
             if (repository.needsEnrichment(fullMovie)) enrichMovie(fullMovie)
         }
     }
@@ -178,7 +224,7 @@ class MovieDetailScreenModel(
 
     fun confirmDeleteLog() {
         val log = _logToDelete.value ?: return
-        mutateHistory(action = { logRepository.deleteLog(it, log.id) }, afterSuccess = {
+        mutateHistory(action = { logRepository.deleteLog(it, log.id, log) }, afterSuccess = {
             reloadMovie(it)
             _logToDelete.value = null
             _logMessage.value = "Log deleted"

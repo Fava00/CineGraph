@@ -255,6 +255,15 @@ FROM MovieLogEntity
 WHERE movieId = :movieId
 ORDER BY watchedDate IS NULL ASC, watchedDate ASC, stableId ASC;
 
+getMoviePersonalState:
+SELECT m.id, COALESCE(l.inWatchlist, 0) AS inWatchlist, l.addedDate,
+    (SELECT rating FROM CurrentMovieRating WHERE movieId = m.id) AS rating,
+    (SELECT MAX(watchedDate) FROM MovieLogEntity WHERE movieId = m.id) AS watchedDate,
+    COALESCE((SELECT isRewatch FROM MovieLogEntity WHERE movieId = m.id AND watchedDate IS NOT NULL ORDER BY watchedDate DESC, stableId DESC LIMIT 1), 0) AS isRewatch
+FROM MovieEntity m
+LEFT JOIN LibraryMovieEntity l ON l.movieId = m.id
+WHERE m.id = :movieId;
+
 deleteImportedLog:
 DELETE FROM MovieLogEntity WHERE id = :id;
 
@@ -1111,16 +1120,28 @@ UPDATE MovieLogEntity SET ratedDate = :ratedDate, createdAt = :createdAt WHERE i
 getCurrentRatings:
 SELECT * FROM CurrentMovieRating;
 
+syncLocalMovieActivity:
+SELECT id FROM MovieEntity LIMIT 1;
+
+syncLocalLogActivity:
+SELECT id FROM MovieLogEntity LIMIT 1;
+
+syncLocalLibraryActivity:
+SELECT movieId FROM LibraryMovieEntity LIMIT 1;
+
 -- Cache metadata for remote detail cards without creating personal library membership.
 insertCachedMovieIdentity:
 INSERT INTO MovieEntity(name, year, tmdbId, isCached) VALUES (:name, :year, :tmdbId, 1);
 
 searchMyLibrary:
 SELECT m.id, m.name, m.year, m.tmdbId, m.posterPath, m.overview,
-       l.isWatched, l.inWatchlist
+       COALESCE(l.isWatched, 0) AS isWatched, COALESCE(l.inWatchlist, 0) AS inWatchlist
 FROM MovieEntity m
-JOIN LibraryMovieEntity l ON l.movieId = m.id
+LEFT JOIN LibraryMovieEntity l ON l.movieId = m.id
 WHERE instr(lower(m.name), lower(:query)) > 0
+AND (COALESCE(l.isWatched, 0) = 1 OR COALESCE(l.inWatchlist, 0) = 1
+     OR EXISTS (SELECT 1 FROM MovieLogEntity log WHERE log.movieId = m.id)
+     OR EXISTS (SELECT 1 FROM ListEntry entry WHERE entry.movieId = m.id))
 ORDER BY m.name COLLATE NOCASE, m.year
 LIMIT 100;
 
@@ -1128,7 +1149,10 @@ searchLinkedTmdbMovie:
 SELECT m.id, m.name, m.year, m.tmdbId, m.posterPath, m.overview,
        COALESCE(l.isWatched, 0) AS isWatched,
        COALESCE(l.inWatchlist, 0) AS inWatchlist,
-       CASE WHEN l.movieId IS NULL THEN 0 ELSE 1 END AS isInLibrary
+       CASE WHEN COALESCE(l.isWatched, 0) = 1 OR COALESCE(l.inWatchlist, 0) = 1
+            OR EXISTS (SELECT 1 FROM MovieLogEntity log WHERE log.movieId = m.id)
+            OR EXISTS (SELECT 1 FROM ListEntry entry WHERE entry.movieId = m.id)
+            THEN 1 ELSE 0 END AS isInLibrary
 FROM MovieEntity m
 LEFT JOIN LibraryMovieEntity l ON l.movieId = m.id
 WHERE m.tmdbId = :tmdbId

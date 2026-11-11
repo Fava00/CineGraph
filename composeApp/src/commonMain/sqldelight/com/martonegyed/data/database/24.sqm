@@ -1,0 +1,7 @@
+CREATE TABLE BackupLogDecision (
+    backupStableId TEXT NOT NULL,
+    snapshot TEXT NOT NULL,
+    localStableId TEXT NOT NULL,
+    choice TEXT NOT NULL,
+    PRIMARY KEY(backupStableId, snapshot)
+);

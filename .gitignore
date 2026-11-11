@@ -28,6 +28,7 @@ replay_pid*
 *.iml
 .kotlin
 .gradle
+/.gradle-local/
 **/build/
 xcuserdata
 !src/**/build/
@@ -47,3 +48,6 @@ node_modules/
 /docs/
 /documents/
 /composeApp/src/*Test/
+/supabase/tests/
+/supabase/.temp/
+/supabase/.branches/

@@ -1,7 +1,6 @@
 package com.martonegyed.presentation.screens.calendar
 
-import cafe.adriel.voyager.core.model.ScreenModel
-import cafe.adriel.voyager.core.model.screenModelScope
+import com.martonegyed.presentation.account.LibraryScreenModel
 import com.martonegyed.domain.repository.AnalyticsRepository
 import com.martonegyed.domain.model.Movie
 import kotlinx.coroutines.Job
@@ -67,8 +66,9 @@ private data class DateParts(
 
 class CalendarScreenModel(
     private val repository: AnalyticsRepository,
-    private val calculationDispatcher: CoroutineDispatcher = Dispatchers.Default
-) : ScreenModel {
+    private val calculationDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    parentJob: kotlinx.coroutines.Job? = null
+) : LibraryScreenModel(parentJob) {
 
     private val _state = MutableStateFlow(CinemaCalendarState())
     val state = _state.asStateFlow()
@@ -296,6 +296,7 @@ class CalendarScreenModel(
     }
 
     override fun onDispose() {
+        super.onDispose()
         dbJob?.cancel()
         super.onDispose()
     }

@@ -1,7 +1,6 @@
 package com.martonegyed.presentation.screens.insights
 
-import cafe.adriel.voyager.core.model.ScreenModel
-import cafe.adriel.voyager.core.model.screenModelScope
+import com.martonegyed.presentation.account.LibraryScreenModel
 import com.martonegyed.domain.model.Movie
 import com.martonegyed.presentation.analytics.AnalyticsFilters
 import com.martonegyed.domain.repository.AnalyticsRepository
@@ -71,7 +70,7 @@ data class HabitsSummary(
     val weekdayBuckets: List<WeekdayBucket> = emptyList()
 )
 
-object InsightsCache {
+class InsightsCache {
     var lastState: InsightsState? = null
 }
 
@@ -94,8 +93,10 @@ private data class InsightsDuos(val period: InsightsPeriod, val type: DuoType) :
 class InsightsScreenModel(
     private val analyticsRepository: AnalyticsRepository,
     private val calculationDispatcher: CoroutineDispatcher = Dispatchers.Default,
-    private val resultCache: AnalyticsResultCache = AnalyticsResultCache()
-) : ScreenModel {
+    private val resultCache: AnalyticsResultCache = AnalyticsResultCache(),
+    private val screenCache: InsightsCache = InsightsCache(),
+    parentJob: kotlinx.coroutines.Job? = null
+) : LibraryScreenModel(parentJob) {
     private val _state = MutableStateFlow(InsightsState())
     val state = _state.asStateFlow()
     private var snapshot: AnalyticsSnapshot? = null
@@ -104,7 +105,7 @@ class InsightsScreenModel(
     private val calculationMutex = Mutex()
 
     init {
-        InsightsCache.lastState?.let { _state.value = it.copy(isInitialLoading = true) }
+        screenCache.lastState?.let { _state.value = it.copy(isInitialLoading = true) }
         observationJob = screenModelScope.launch {
             analyticsRepository.observeSnapshots().collect { source ->
                 snapshot = source
@@ -116,6 +117,7 @@ class InsightsScreenModel(
     }
 
     override fun onDispose() {
+        super.onDispose()
         observationJob?.cancel()
         observationJob = null
         calculationJob?.cancel()
@@ -152,7 +154,7 @@ class InsightsScreenModel(
                 withContext(calculationDispatcher) { compute(source, input) }
             }
             _state.value = result
-            InsightsCache.lastState = result
+            screenCache.lastState = result
         }
     }
 

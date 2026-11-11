@@ -1,0 +1,35 @@
+CREATE TABLE SelectedViewingUpload (
+    recordKey TEXT NOT NULL PRIMARY KEY,
+    operationId TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+    originalOperationId TEXT NOT NULL,
+    originalRequest TEXT NOT NULL,
+    candidate TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    attempted INTEGER NOT NULL DEFAULT 0,
+    issue TEXT
+);
+
+item:
+SELECT * FROM SelectedViewingUpload WHERE recordKey=:recordKey;
+
+create:
+INSERT INTO SelectedViewingUpload(recordKey,originalOperationId,originalRequest,candidate,payload)
+VALUES(:recordKey,:originalOperationId,:originalRequest,:candidate,:payload);
+
+freeze:
+UPDATE SelectedViewingUpload SET payload=:payload WHERE recordKey=:recordKey;
+
+markAttempted:
+UPDATE SelectedViewingUpload SET attempted=1 WHERE recordKey=:recordKey;
+
+next:
+SELECT * FROM SelectedViewingUpload WHERE issue IS NULL ORDER BY recordKey LIMIT 1;
+
+block:
+UPDATE SelectedViewingUpload SET issue=:issue WHERE recordKey=:recordKey;
+
+remove:
+DELETE FROM SelectedViewingUpload WHERE recordKey=:recordKey;
+
+pendingCount:
+SELECT count(*) FROM SelectedViewingUpload WHERE issue IS NULL;

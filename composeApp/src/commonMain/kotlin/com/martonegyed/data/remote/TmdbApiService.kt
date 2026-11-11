@@ -5,11 +5,13 @@ import com.martonegyed.core.AppLogger
 import io.ktor.client.*
 import io.ktor.client.call.*
 import io.ktor.client.request.*
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlin.time.Duration.Companion.milliseconds
 
 @Serializable
 data class TmdbMovie(
@@ -225,7 +227,7 @@ data class TmdbDiscoverMovieResponse(
 )
 
 
-class TmdbApiService(private val client: HttpClient) {
+class TmdbApiService(private val client: HttpClient, val scheduler: TmdbRequestScheduler = TmdbRequestScheduler()) {
     private val titleCacheLock = kotlinx.coroutines.sync.Mutex()
     private val titleCache = mutableMapOf<Int, List<String>>()
 
@@ -245,9 +247,8 @@ class TmdbApiService(private val client: HttpClient) {
         } finally { titleCacheLock.unlock() }
         return titles
     }
-    private val requestSlots = Semaphore(40)
     private suspend fun limitedGet(url: String, block: HttpRequestBuilder.() -> Unit) =
-        requestSlots.withPermit { client.get(url, block) }
+        scheduler.execute(url) { client.get(url, block) }
 
     private val apiKey = BuildKonfig.TMDB_API_KEY
     private val baseUrl = "https://api.themoviedb.org/3"
@@ -281,18 +282,10 @@ class TmdbApiService(private val client: HttpClient) {
 
     suspend fun getMovieImdbId(tmdbId: Int): String? {
         return try {
-            repeat(3) { attempt ->
-                val response = limitedGet("https://api.themoviedb.org/3/movie/$tmdbId/external_ids") {
-                    parameter("api_key", apiKey)
-                }
-                if (response.status.value == 429) {
-                    kotlinx.coroutines.delay((500L * (attempt + 1)).milliseconds)
-                } else {
-                    return response.body<TmdbExternalIds>().imdbId?.trim()
-                        ?.takeIf { it.matches(Regex("tt[0-9]+")) }
-                }
+            val response = limitedGet("https://api.themoviedb.org/3/movie/$tmdbId/external_ids") {
+                parameter("api_key", apiKey)
             }
-            null
+            response.body<TmdbExternalIds>().imdbId?.trim()?.takeIf { it.matches(Regex("tt[0-9]+")) }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             AppLogger.exception("TMDBApiService", e, "getMovieImdbId")
@@ -300,7 +293,35 @@ class TmdbApiService(private val client: HttpClient) {
         }
     }
 
+    private val detailRequestsLock = Mutex()
+    private val detailRequests = mutableMapOf<Int, CompletableDeferred<TmdbMovieDetailsResponse?>>()
+
     suspend fun getMovieDetails(tmdbId: Int): TmdbMovieDetailsResponse? {
+        val (request, leader) = detailRequestsLock.withLock {
+            val existing = detailRequests[tmdbId]
+            if (existing != null) existing to false
+            else CompletableDeferred<TmdbMovieDetailsResponse?>().also { detailRequests[tmdbId] = it } to true
+        }
+        if (!leader) {
+            val interactive = kotlinx.coroutines.currentCoroutineContext()[TmdbBulkRequest.Key] == null
+            if (interactive) scheduler.promote("$baseUrl/movie/$tmdbId")
+            try { return request.await() } finally {
+                if (interactive) withContext(NonCancellable) { scheduler.releasePromotion("$baseUrl/movie/$tmdbId") }
+            }
+        }
+        try {
+            val result = fetchMovieDetails(tmdbId)
+            request.complete(result)
+            return result
+        } catch (error: Throwable) {
+            request.completeExceptionally(error)
+            throw error
+        } finally {
+            withContext(NonCancellable) { detailRequestsLock.withLock { detailRequests.remove(tmdbId) } }
+        }
+    }
+
+    private suspend fun fetchMovieDetails(tmdbId: Int): TmdbMovieDetailsResponse? {
         return try {
             limitedGet("$baseUrl/movie/$tmdbId") {
                 parameter("api_key", apiKey)

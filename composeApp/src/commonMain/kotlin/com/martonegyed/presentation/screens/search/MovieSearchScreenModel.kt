@@ -1,7 +1,6 @@
 package com.martonegyed.presentation.screens.search
 
-import cafe.adriel.voyager.core.model.ScreenModel
-import cafe.adriel.voyager.core.model.screenModelScope
+import com.martonegyed.presentation.account.LibraryScreenModel
 import com.martonegyed.domain.model.MovieSearchResult
 import com.martonegyed.domain.repository.MovieSearchRepository
 import kotlinx.coroutines.CancellationException
@@ -21,7 +20,9 @@ data class MovieSearchUiState(
     val hasSearched: Boolean = false
 )
 
-class MovieSearchScreenModel(private val repository: MovieSearchRepository) : ScreenModel {
+class MovieSearchScreenModel(private val repository: MovieSearchRepository,
+    parentJob: kotlinx.coroutines.Job? = null
+) : LibraryScreenModel(parentJob) {
     private val _state = MutableStateFlow(MovieSearchUiState())
     val state = _state.asStateFlow()
     private var searchJob: Job? = null

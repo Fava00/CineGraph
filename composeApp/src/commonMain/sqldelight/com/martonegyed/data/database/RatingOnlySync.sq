@@ -1,0 +1,80 @@
+CREATE TABLE RatingOnlySyncRecord (
+    logStableId TEXT NOT NULL PRIMARY KEY,
+    movieStableId TEXT NOT NULL,
+    operationId TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+    payload TEXT,
+    state TEXT NOT NULL DEFAULT 'queued',
+    issue TEXT
+);
+CREATE TABLE RatingOnlySyncControl (
+    id INTEGER NOT NULL PRIMARY KEY CHECK(id=1),
+    seeded INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO RatingOnlySyncControl(id) VALUES(1);
+
+CREATE TRIGGER rating_only_sync_insert AFTER INSERT ON MovieLogEntity
+WHEN new.watchedDate IS NULL AND upper(new.sourceType) IN ('RATINGS','MANUAL_RATING')
+AND EXISTS(SELECT 1 FROM ViewingSyncControl WHERE enabled=1)
+AND EXISTS(SELECT 1 FROM WatchlistSyncControl WHERE suppressed=0)
+BEGIN
+    INSERT OR IGNORE INTO RatingOnlySyncRecord(logStableId,movieStableId)
+    SELECT new.stableId,m.stableId FROM MovieEntity m WHERE m.id=new.movieId;
+END;
+
+seed:
+INSERT OR IGNORE INTO RatingOnlySyncRecord(logStableId,movieStableId)
+SELECT g.stableId,m.stableId FROM MovieLogEntity g JOIN MovieEntity m ON m.id=g.movieId
+WHERE g.watchedDate IS NULL AND upper(g.sourceType) IN ('RATINGS','MANUAL_RATING');
+
+queueBackupRating:
+INSERT OR IGNORE INTO RatingOnlySyncRecord(logStableId,movieStableId)
+SELECT g.stableId,m.stableId FROM MovieLogEntity g JOIN MovieEntity m ON m.id=g.movieId
+WHERE g.stableId=:stableId AND g.watchedDate IS NULL AND upper(g.sourceType) IN ('RATINGS','MANUAL_RATING');
+
+requeueMissingRating:
+UPDATE RatingOnlySyncRecord SET operationId=lower(hex(randomblob(16))),payload=NULL,state='queued',issue=NULL
+WHERE logStableId=:stableId AND state IN ('sent','skipped');
+
+control:
+SELECT * FROM RatingOnlySyncControl WHERE id=1;
+
+finishSeed:
+UPDATE RatingOnlySyncControl SET seeded=1 WHERE id=1;
+
+next:
+SELECT * FROM RatingOnlySyncRecord WHERE state='queued' ORDER BY logStableId LIMIT 1;
+
+record:
+SELECT * FROM RatingOnlySyncRecord WHERE logStableId=:logStableId;
+
+freeze:
+UPDATE RatingOnlySyncRecord SET payload=:payload WHERE logStableId=:logStableId AND payload IS NULL;
+
+finish:
+UPDATE RatingOnlySyncRecord SET state=:state,issue=:issue WHERE logStableId=:logStableId;
+
+retryReviewedIdentity:
+UPDATE RatingOnlySyncRecord SET state='queued',issue=NULL WHERE movieStableId=:movieStableId AND state='blocked'
+AND issue='Film identifiers changed; review the film before syncing.';
+
+pendingCount:
+SELECT count(*) FROM RatingOnlySyncRecord WHERE state='queued';
+
+blocked:
+SELECT * FROM RatingOnlySyncRecord WHERE state='blocked' ORDER BY logStableId;
+
+countBlocked:
+SELECT count(*) FROM RatingOnlySyncRecord WHERE state='blocked'
+AND 'log:'||logStableId NOT IN (SELECT recordKey FROM ViewingIncomingReview);
+
+markReceived:
+INSERT OR IGNORE INTO RatingOnlySyncRecord(logStableId,movieStableId,state) VALUES(:logStableId,:movieStableId,'sent');
+
+otherRatings:
+SELECT count(*) FROM MovieLogEntity WHERE movieId=:movieId AND stableId<>:stableId
+AND watchedDate IS NULL AND upper(sourceType) IN ('RATINGS','MANUAL_RATING');
+
+ensureViewing:
+INSERT OR IGNORE INTO ViewingSyncRecord(recordKey,movieStableId,logStableId)
+SELECT 'log:'||g.stableId,m.stableId,g.stableId FROM MovieLogEntity g JOIN MovieEntity m ON m.id=g.movieId
+WHERE g.stableId=:stableId AND (g.watchedDate IS NOT NULL OR upper(g.sourceType) NOT IN ('RATINGS','MANUAL_RATING'));

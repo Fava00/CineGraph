@@ -309,7 +309,7 @@ class BackupExportService(
 
         validateBackup(backup)
 
-        database.transaction {
+        com.martonegyed.data.local.account.WatchlistOutbox(database).replacingLibrary {
             database.movieEntityQueries.clearForBackupRestore()
 
             backup.movies.forEach { movie -> restoreMovieRow(movie, backup.version) }
@@ -362,7 +362,7 @@ class BackupExportService(
                 "Missing or malformed stable identifier in backup"
             }
         }
-        database.transaction {
+        com.martonegyed.data.local.account.WatchlistOutbox(database).replacingLibrary {
             database.movieEntityQueries.clearForBackupRestore()
             val loadedVersion = scan(setOf("movies", "customLists")) { table, value ->
                 when (table) {
@@ -421,7 +421,7 @@ class BackupExportService(
         report(force = true)
     }
 
-    private fun restoreMovieRow(movie: MovieBackupRow, version: Int) {
+    internal fun restoreMovieRow(movie: MovieBackupRow, version: Int) {
         database.movieEntityQueries.restoreMovie(
             id = movie.id,
             name = movie.name,
@@ -474,7 +474,7 @@ class BackupExportService(
         )
     }
 
-    private fun restoreLogRow(log: MovieLogBackupRow, version: Int) {
+    internal fun restoreLogRow(log: MovieLogBackupRow, version: Int) {
         database.movieEntityQueries.restoreMovieLog(
             id = log.id,
             movieId = log.movieId,
@@ -493,7 +493,7 @@ class BackupExportService(
         )
     }
 
-    private fun restoreListRow(list: CustomListBackupRow) {
+    internal fun restoreListRow(list: CustomListBackupRow) {
         database.movieEntityQueries.restoreCustomList(list.id, list.name)
         list.stableId?.let { database.movieEntityQueries.restoreListIdentity(it, list.id) }
     }

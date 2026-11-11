@@ -1,0 +1,6 @@
+CREATE TABLE TmdbEnrichmentState (
+    movieStableId TEXT NOT NULL PRIMARY KEY REFERENCES MovieEntity(stableId) ON DELETE CASCADE,
+    tmdbId TEXT NOT NULL,
+    completed INTEGER NOT NULL DEFAULT 0,
+    retryAfter INTEGER NOT NULL DEFAULT 0
+);
