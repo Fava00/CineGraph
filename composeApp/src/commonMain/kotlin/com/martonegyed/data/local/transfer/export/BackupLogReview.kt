@@ -14,7 +14,8 @@ internal data class BackupLogReviewItem(
     val incoming: MovieLogBackupRow,
     val canChooseVersion: Boolean,
     val candidates: List<MovieLogBackupRow>,
-    val canKeepBoth: Boolean
+    val canKeepBoth: Boolean,
+    val syncBlocked: Boolean = false
 )
 
 internal enum class BackupLogChoice { LOCAL, BACKUP, BOTH }
@@ -37,7 +38,8 @@ internal class BackupLogReviews(private val database: CineGraphDatabase) {
             val local = eligible.singleOrNull()
             BackupLogReviewItem(entry.recordKey, movie?.name ?: "Film awaiting review", entry.reason,
                 movie?.stableId, local, incoming,
-                local != null && ratingOnly(local) == ratingOnly(incoming), eligible, movie != null)
+                local != null && ratingOnly(local) == ratingOnly(incoming), eligible, movie != null,
+                isBackupSyncReview(entry.decision, entry.reason))
         }
     }
 
@@ -51,7 +53,20 @@ internal class BackupLogReviews(private val database: CineGraphDatabase) {
         check(underSyncHandoff || (watchlist == 0L && viewing == 0L)) { "Backup review requires a sync handoff." }
         val current = items().singleOrNull { it.key == item.key }
         check(current == item) { "This conflict changed; review the latest versions." }
+        check(!current.syncBlocked) { "Retry this viewing after resolving its synchronization issue." }
         val local = current.candidates.singleOrNull { it.stableId == candidateId }
+        if (choice == BackupLogChoice.BACKUP && local?.stableId != null) {
+            check(database.backupMergeQueries.hasDeferred("log", local.stableId).executeAsOne() == 0L &&
+                database.backupMergeQueries.hasDeferred("pending_log", local.stableId).executeAsOne() == 0L) {
+                "This viewing has a pending sync change. Resolve it before choosing a backup version."
+            }
+        }
+        if (choice == BackupLogChoice.BOTH && current.incoming.stableId != null) {
+            check(database.backupMergeQueries.hasDeferred("log", current.incoming.stableId).executeAsOne() == 0L &&
+                database.backupMergeQueries.hasDeferred("pending_log", current.incoming.stableId).executeAsOne() == 0L) {
+                "This viewing has a pending sync change. Resolve it before choosing a backup version."
+            }
+        }
         val incoming = current.incoming
         if (choice != BackupLogChoice.BOTH) {
             check(local != null && ratingOnly(local) == ratingOnly(incoming)) { "Choose a compatible local entry." }

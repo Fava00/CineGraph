@@ -5,6 +5,17 @@ import com.martonegyed.data.remote.account.*
 import com.martonegyed.domain.model.MovieLogRules
 import kotlinx.serialization.json.Json
 
+internal data class ViewingQueueCounts(
+    val additions: Long,
+    val ratings: Long,
+    val edits: Long,
+    val decisions: Long,
+    val awaitingBaseline: Long,
+    val blocked: Long
+) {
+    val pending get() = additions + ratings + edits + decisions + awaitingBaseline
+}
+
 class ViewingSyncStore(internal val db: CineGraphDatabase, internal val ownerId: String) {
     val resolution by lazy { ViewingReviewStore(this) }
     val mutations by lazy { ViewingMutationReceiver(this) }
@@ -19,10 +30,16 @@ class ViewingSyncStore(internal val db: CineGraphDatabase, internal val ownerId:
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val outbox = WatchlistOutbox(db)
     val control get() = q.control().executeAsOne()
-    val pending get() = q.pendingCount().executeAsOne() + db.viewingResolutionQueries.countQueued().executeAsOne() +
-        db.viewingDeletedResolutionQueries.countQueued().executeAsOne() +
-        db.viewingMutationPendingQueries.countDirty().executeAsOne() + db.ratingOnlySyncQueries.pendingCount().executeAsOne() +
-        db.viewingFilmRestoreQueries.countQueued().executeAsOne() + db.selectedViewingUploadQueries.pendingCount().executeAsOne()
+    internal fun queueCounts(includeBlocked: Boolean = true) = ViewingQueueCounts(
+        additions = q.pendingCount().executeAsOne(),
+        ratings = db.ratingOnlySyncQueries.pendingCount().executeAsOne(),
+        edits = db.viewingMutationPendingQueries.countDirty().executeAsOne(),
+        decisions = db.viewingResolutionQueries.countQueued().executeAsOne() + db.viewingDeletedResolutionQueries.countQueued().executeAsOne() +
+            db.viewingFilmRestoreQueries.countQueued().executeAsOne() + db.selectedViewingUploadQueries.pendingCount().executeAsOne(),
+        awaitingBaseline = db.backupMergeQueries.pendingViewingCount().executeAsOne(),
+        blocked = if (includeBlocked) blocked else 0
+    )
+    val pending get() = queueCounts(includeBlocked = false).pending
     val blocked get() = q.blockedCount().executeAsOne() + db.viewingMutationPendingQueries.countBlocked().executeAsOne() + db.ratingOnlySyncQueries.countBlocked().executeAsOne() +
         db.backupMergeQueries.deferredViewingCount().executeAsOne() + db.viewingMutationPendingQueries.countWithoutBaseline().executeAsOne()
     fun issues(): List<String> = q.reviews().executeAsList().mapNotNull { it.issue } +

@@ -9,19 +9,30 @@ import kotlinx.serialization.json.Json
 internal class BackupViewingReconciliation(private val database: CineGraphDatabase) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun reconcile(ownerId: String, supportsMutations: Boolean): Int = database.transactionWithResult {
+    fun reconcile(ownerId: String, supportsMutations: Boolean, excluded: Set<Pair<String, String>> = emptySet()): Int = database.transactionWithResult {
         if (!supportsMutations || database.viewingBaselineBootstrapQueries.state().executeAsOne().complete != 1L ||
             database.viewingSyncQueries.control().executeAsOne().enabled != 1L) return@transactionWithResult 0
-        var moved = reconcileKnown(ownerId)
-        moved += reconcileNewAdditions()
+        val deferred = database.backupMergeQueries
+        listOf("watched", "log").forEach { kind ->
+            val pendingKind = "pending_$kind"
+            deferred.deferredByKind(pendingKind).executeAsList().forEach { id ->
+                if (pendingKind to id !in excluded) {
+                    deferred.deferChange(kind, id)
+                    deferred.removeDeferred(pendingKind, id)
+                }
+            }
+        }
+        var moved = reconcileKnown(ownerId, excluded)
+        moved += reconcileNewAdditions(excluded)
         moved
     }
 
-    private fun reconcileKnown(ownerId: String): Int {
+    private fun reconcileKnown(ownerId: String, excluded: Set<Pair<String, String>>): Int {
         val deferred = database.backupMergeQueries
         val viewing = database.viewingSyncQueries
         var moved = 0
         deferred.deferredByKind("watched").executeAsList().forEach { id ->
+            if ("watched" to id in excluded) return@forEach
             val key = "movie:$id"
             val record = viewing.record(key).executeAsOneOrNull()
             val local = database.accountSetupQueries.movieForBackupMerge(id).executeAsOneOrNull()
@@ -43,6 +54,7 @@ internal class BackupViewingReconciliation(private val database: CineGraphDataba
             }
         }
         deferred.deferredByKind("log").executeAsList().forEach { id ->
+            if ("log" to id in excluded) return@forEach
             val key = "log:$id"
             val log = viewing.log(id).executeAsOneOrNull() ?: return@forEach
             val movie = database.accountSetupQueries.backupMovieStableId(log.movieId).executeAsOneOrNull() ?: return@forEach
@@ -105,12 +117,13 @@ internal class BackupViewingReconciliation(private val database: CineGraphDataba
         require(rating == null || rating in 0.5..5.0 && rating * 2 % 1 == 0.0)
     }.isSuccess
 
-    fun reconcileNewAdditions(): Int = database.transactionWithResult {
+    fun reconcileNewAdditions(excluded: Set<Pair<String, String>> = emptySet()): Int = database.transactionWithResult {
         val viewing = database.viewingSyncQueries
         if (viewing.control().executeAsOne().enabled != 1L) return@transactionWithResult 0
         val deferred = database.backupMergeQueries
         var moved = 0
         deferred.deferredByKind("watched").executeAsList().forEach { id ->
+            if ("watched" to id in excluded) return@forEach
             val key = "movie:$id"
             if (viewing.record(key).executeAsOneOrNull() == null &&
                 viewing.removed(key).executeAsOne() == 0L &&
@@ -123,6 +136,7 @@ internal class BackupViewingReconciliation(private val database: CineGraphDataba
             }
         }
         deferred.deferredByKind("log").executeAsList().forEach { id ->
+            if ("log" to id in excluded) return@forEach
             val key = "log:$id"
             val log = viewing.log(id).executeAsOneOrNull()
             val movie = log?.let { database.accountSetupQueries.backupMovieStableId(it.movieId).executeAsOneOrNull() }

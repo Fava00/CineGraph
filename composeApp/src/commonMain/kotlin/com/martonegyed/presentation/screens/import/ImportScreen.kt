@@ -616,8 +616,8 @@ class ImportScreen : Screen {
                     Spacer(modifier = Modifier.height(14.dp))
                 }
 
-                backupState.message?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall) }
-                if (backupState.busy && backupState.cancellable) TextButton(onClick = backupModel::cancel) { Text("Cancel") }
+                backupState.message?.let { Text(it, color = if (backupState.messageIsError) colors.error else colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+                if (backupState.busy && backupState.cancellable) TextButton(onClick = backupModel::cancel) { Text(if (backupState.merging) "Stop" else "Cancel") }
                 Button(
                     onClick = { if (backupState.staged) openBackup() else jsonPicker.launch() },
                     enabled = !backupState.busy,
@@ -631,9 +631,10 @@ class ImportScreen : Screen {
                     Icon(Icons.Default.Restore, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(when {
-                        backupState.busy && backupState.progress > 0 -> "Reading backup · ${backupState.progress}"
+                        backupState.reading -> "Reading backup · ${backupState.readMovies} movies, ${backupState.readLogs} logs"
+                        backupState.merging -> "Restoring backup…"
                         backupState.busy -> "Preparing backup…"
-                        backupState.staged -> "Review staged backup"
+                        backupState.staged -> "Open staged backup"
                         else -> "Restore from JSON"
                     }, fontWeight = FontWeight.Bold)
                 }

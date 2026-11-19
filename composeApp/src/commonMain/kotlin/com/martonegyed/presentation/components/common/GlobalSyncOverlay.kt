@@ -13,6 +13,7 @@ import com.martonegyed.domain.repository.ImportRepository
 import com.martonegyed.domain.repository.ImportPhase
 import com.martonegyed.presentation.account.AccountFlow
 import com.martonegyed.presentation.account.AccountPage
+import com.martonegyed.presentation.account.viewingSyncPhaseLabel
 import kotlinx.coroutines.delay
 import org.koin.compose.koinInject
 import kotlin.time.Clock
@@ -71,7 +72,7 @@ fun GlobalSyncOverlay(account: AccountFlow) {
         sync?.retrying == true && sync.pending > 0 -> "Watchlist sync \u00b7 retrying"
         viewings?.retrying == true && viewings.pending > 0 -> "Viewing sync \u00b7 retrying"
         sync?.busy == true && sync.pending > 0 -> if (sync.downloading) "Downloading watchlist changes" else "Syncing watchlist \u00b7 ${sync.pending} remaining"
-        viewings?.busy == true && viewings.pending > 0 -> "Syncing viewing history \u00b7 ${viewings.pending} pending"
+        viewings?.busy == true && viewings.pending > 0 -> "${viewingSyncPhaseLabel(viewings.phase)} \u00b7 ${viewings.pending} pending"
         (sync?.pending ?: 0) > 0 -> "Watchlist sync \u00b7 ${sync?.pending} pending"
         (viewings?.pending ?: 0) > 0 -> "Viewing history \u00b7 ${viewings?.pending} pending"
         else -> "Movie details \u00b7 ${metadata?.remaining ?: 0} pending"
@@ -115,7 +116,12 @@ fun GlobalSyncOverlay(account: AccountFlow) {
                     }
                 }
                 if (viewings != null && (viewings.pending > 0 || viewings.blocked > 0 || viewings.failed)) {
-                    ActivityRow("Viewing history", viewings.message ?: if (viewings.retrying) "Sync interrupted \u00b7 retrying" else "${viewings.pending} pending, ${viewings.blocked} held for review") {
+                    ActivityRow("Viewing history", viewings.message ?: when {
+                        viewings.retrying -> "Sync interrupted \u00b7 retrying"
+                        viewings.paused || globalPause?.blocked == true -> "Paused \u00b7 ${viewings.pending} pending"
+                        viewings.busy -> "${viewingSyncPhaseLabel(viewings.phase)} \u00b7 ${viewings.pending} pending, ${viewings.blocked} held for review"
+                        else -> "${viewings.pending} pending, ${viewings.blocked} held for review"
+                    }) {
                         if (globalPause?.blocked != true) TextButton(onClick = { worker?.viewings?.pause(!viewings.paused) }) { Text(if (viewings.paused) "Resume" else "Pause") }
                         if (!viewings.busy && !viewings.paused && globalPause?.blocked != true) TextButton(onClick = { worker?.viewings?.retryFromUser() }) { Text("Retry") }
                         if (viewings.failure != null) TextButton(onClick = { account.page(AccountPage.ACCOUNT) }) { Text("Details in Account") }

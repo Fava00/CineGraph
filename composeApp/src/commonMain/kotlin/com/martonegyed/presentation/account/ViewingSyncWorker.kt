@@ -25,7 +25,7 @@ data class ViewingSyncStatus(val enabled: Boolean = false, val paused: Boolean =
     val supportsRatingSync: Boolean = false, val supportsFilmRestore: Boolean = false, val supportsSelectedViewing: Boolean = false,
     val outgoingFilmReviews: Map<String, OutgoingFilmReview> = emptyMap(), val failed: Boolean = false,
     val failure: SyncFailure? = null, val lastFailure: SyncFailure? = null, val userInitiated: Boolean = false,
-    val retrying: Boolean = false)
+    val retrying: Boolean = false, val phase: ViewingSyncPhase = ViewingSyncPhase.IDLE)
 
 data class OutgoingFilmOption(val movie: WatchlistMovie, val selectable: Boolean)
 data class OutgoingFilmReview(val conflict: OutgoingViewingConflict, val options: List<OutgoingFilmOption>)
@@ -42,7 +42,9 @@ class ViewingSyncWorker(private val store: ViewingSyncStore, remote: ViewingRemo
             mutable.update { it.copy(retrying = retryingCount.value > 0) }
         })
     private val lock = Mutex()
+    private val backupGate = BackupSyncGate()
     private val baselineBootstrap = ViewingBaselineBootstrap(store)
+    private val diagnostics = ViewingSyncDiagnostics()
     private val mutable = MutableStateFlow(ViewingSyncStatus())
     val state = mutable.asStateFlow()
     private var started = false
@@ -59,7 +61,8 @@ class ViewingSyncWorker(private val store: ViewingSyncStore, remote: ViewingRemo
     private var supportsSelectedViewing = false
     private val pauseRequested = MutableStateFlow(false)
     private val remoteWake = Channel<Unit>(Channel.CONFLATED)
-    internal suspend fun <T> exclusiveForBackup(action: suspend () -> T): T = lock.withLock { action() }
+    private var currentPhase = ViewingSyncPhase.IDLE
+    internal suspend fun <T> exclusiveForBackup(action: suspend () -> T): T = backupGate.checkpoint { action() }
     fun start() {
         if (started) return
         started = true
@@ -86,6 +89,24 @@ class ViewingSyncWorker(private val store: ViewingSyncStore, remote: ViewingRemo
                 delay(30_000)
             }
         }
+        if (viewingSyncDiagnosticsEnabled()) scope.launch {
+            while (isActive) {
+                delay(15_000)
+                val status = mutable.value
+                if (status.busy && status.phase != ViewingSyncPhase.IDLE) {
+                    backupGate.checkpoint {
+                        val current = mutable.value
+                        if (current.busy && current.phase != ViewingSyncPhase.IDLE) {
+                            val counts = store.queueCounts()
+                            if (current.pending != counts.pending) mutable.update {
+                                if (it.busy && it.phase == current.phase) it.copy(pending = counts.pending) else it
+                            }
+                            diagnostics.heartbeat(current.phase, counts)
+                        }
+                    }
+                }
+            }
+        }
     }
     private fun publish(busy: Boolean = false, message: String? = mutable.value.message) {
         val control = store.control
@@ -93,14 +114,27 @@ class ViewingSyncWorker(private val store: ViewingSyncStore, remote: ViewingRemo
         val missing = missingLookups.filter { (key, value) -> reviews.any { it.key == key && it == value } }.keys.toSet()
         val outgoing = outgoingLookups.filter { (key, value) -> store.resolution.outgoingConflict(key) == value.conflict }
         val visibleMessage = if (waitingAfterFailure) failureMessage ?: message else message
-        mutable.value = ViewingSyncStatus(control.enabled == 1L, control.paused == 1L, busy, store.pending, store.blocked, visibleMessage, store.issues(), reviews, missing, supportsBackupMutations, supportsFilmRestore, supportsSelectedViewing, outgoing, waitingAfterFailure, failure, lastFailure, userInitiated, retryingCount.value > 0)
+        if (!busy) currentPhase = ViewingSyncPhase.IDLE
+        val counts = store.queueCounts()
+        mutable.value = ViewingSyncStatus(control.enabled == 1L, control.paused == 1L, busy, counts.pending, counts.blocked, visibleMessage, store.issues(), reviews, missing, supportsBackupMutations, supportsFilmRestore, supportsSelectedViewing, outgoing, waitingAfterFailure, failure, lastFailure, userInitiated, retryingCount.value > 0, currentPhase)
+        diagnostics.phase(currentPhase, counts)
     }
-    private suspend fun guarded(enabling: Boolean = false, userAction: Boolean = false, block: suspend () -> Unit) = lock.withLock {
+    private fun setPhase(phase: ViewingSyncPhase) {
+        if (currentPhase != phase) {
+            currentPhase = phase
+            publish(busy = true, message = null)
+        }
+    }
+    private suspend fun guarded(enabling: Boolean = false, userAction: Boolean = false, block: suspend () -> Unit) = lock.withLock { backupGate.local(this@ViewingSyncWorker) {
         userInitiated = enabling || userAction
         try { block() }
-        catch (error: CancellationException) { throw error }
-        catch (_: SyncPausedException) { publish(message = if (syncPause?.state?.value?.paused == true) "Sync is paused. Resume it in Sync preferences to continue." else "Connect to Wi-Fi or change your sync preferences to continue.") }
+        catch (error: CancellationException) { runCatching { diagnostics.interrupted(ViewingSyncDiagnosticEvent.CANCELLED, currentPhase, store.queueCounts()) }; throw error }
+        catch (_: SyncPausedException) {
+            runCatching { diagnostics.interrupted(ViewingSyncDiagnosticEvent.PAUSED, currentPhase, store.queueCounts()) }
+            publish(message = if (syncPause?.state?.value?.paused == true) "Sync is paused. Resume it in Sync preferences to continue." else "Connect to Wi-Fi or change your sync preferences to continue.")
+        }
         catch (error: Exception) {
+            runCatching { diagnostics.interrupted(ViewingSyncDiagnosticEvent.FAILED, currentPhase, store.queueCounts()) }
             waitingAfterFailure = true
             failure = classifySyncFailure(error, duringEnable = enabling && store.control.enabled != 1L)
             lastFailure = failure
@@ -108,10 +142,12 @@ class ViewingSyncWorker(private val store: ViewingSyncStore, remote: ViewingRemo
             publish(message = failureMessage)
         }
         finally { userInitiated = false; mutable.value = mutable.value.copy(userInitiated = false) }
-    }
+    } }
     fun enable() { scope.launch { guarded(enabling = true) {
+        currentPhase = ViewingSyncPhase.CHECKING
         publish(busy = true, message = null)
-        remote.pull(store.control.revision)
+        val cursor = store.control.revision
+        backupGate.network(this@ViewingSyncWorker) { remote.pull(cursor) }
         store.enable()
         sync()
     } } }
@@ -138,7 +174,7 @@ class ViewingSyncWorker(private val store: ViewingSyncStore, remote: ViewingRemo
             check(current == shown && (current?.local != null || current?.localDeleted == true || key.startsWith("backup:log:"))) { "This entry changed; reopen review." }
             publish(busy = true, message = null)
             val id = current?.local?.id ?: if (key.startsWith("baseline:")) key.removePrefix("baseline:") else key.removePrefix("backup:log:")
-            val lookup = remote.findViewing(id)
+            val lookup = backupGate.network(this@ViewingSyncWorker) { remote.findViewing(id) }
             currentCoroutineContext().ensureActive()
             if (lookup == null) {
                 check(store.resolution.items().singleOrNull { it.key == key } == shown) { "This entry changed; reopen review." }
@@ -196,10 +232,10 @@ class ViewingSyncWorker(private val store: ViewingSyncStore, remote: ViewingRemo
         scope.launch { guarded {
             val conflict = store.resolution.outgoingConflict(key) ?: error("This upload changed; reopen review.")
             publish(busy = true, message = null)
-            val receipt = remote.append(conflict.addition)
+            val receipt = backupGate.network(this@ViewingSyncWorker) { remote.append(conflict.addition) }
             currentCoroutineContext().ensureActive()
             check(receipt.status == "identity_conflict") { "The recorded server result is not an identity conflict; this upload remains held." }
-            val options = remote.findFilmCandidates(conflict.addition, conflict.currentRemoteId).map { OutgoingFilmOption(it, store.resolution.mayChooseOutgoingFilm(conflict, it)) }
+            val options = backupGate.network(this@ViewingSyncWorker) { remote.findFilmCandidates(conflict.addition, conflict.currentRemoteId) }.map { OutgoingFilmOption(it, store.resolution.mayChooseOutgoingFilm(conflict, it)) }
             check(store.resolution.outgoingConflict(key) == conflict) { "This upload changed; reopen review." }
             outgoingLookups[key] = OutgoingFilmReview(conflict, options)
             publish(message = if (options.isEmpty()) "No matching account films were found. This upload remains pending." else "Choose the matching account film, or decide later.")
@@ -211,8 +247,8 @@ class ViewingSyncWorker(private val store: ViewingSyncStore, remote: ViewingRemo
             val selected = review.options.singleOrNull { stableKey(it.movie.id) == stableKey(filmId) && it.selectable }
                 ?: error("This film is no longer available for selection.")
             publish(busy = true, message = null)
-            check(remote.append(review.conflict.addition).status == "identity_conflict") { "The server result changed; review the upload again." }
-            val fresh = remote.findFilmCandidates(review.conflict.addition, review.conflict.currentRemoteId).singleOrNull { stableKey(it.id) == stableKey(filmId) }
+            check(backupGate.network(this@ViewingSyncWorker) { remote.append(review.conflict.addition) }.status == "identity_conflict") { "The server result changed; review the upload again." }
+            val fresh = backupGate.network(this@ViewingSyncWorker) { remote.findFilmCandidates(review.conflict.addition, review.conflict.currentRemoteId) }.singleOrNull { stableKey(it.id) == stableKey(filmId) }
             check(fresh == selected.movie) { "The account film changed; search again before choosing." }
             store.resolution.chooseOutgoingFilm(review.conflict, selected.movie)
             outgoingLookups.remove(key)
@@ -261,7 +297,7 @@ class ViewingSyncWorker(private val store: ViewingSyncStore, remote: ViewingRemo
         if (candidate.before.version != 1L || candidate.before.deletedAt != null) return false
         var cursor = 0L
         repeat(20) {
-            val page = remote.pull(cursor)
+            val page = backupGate.network(this@ViewingSyncWorker) { remote.pull(cursor) }
             var previous = cursor
             for (change in page.changes) {
                 require(change.revision > previous)
@@ -279,18 +315,22 @@ class ViewingSyncWorker(private val store: ViewingSyncStore, remote: ViewingRemo
     }
     private suspend fun sync() {
         if (syncPause?.allowed() == false) { publish(); return }
+        currentPhase = ViewingSyncPhase.CHECKING
         publish(busy = true, message = null)
         var supportsMutations = false
         while (store.control.paused == 0L && !pauseRequested.value) {
             currentCoroutineContext().ensureActive()
             val (key, addition) = store.next() ?: break
-            val reply = remote.append(addition)
+            setPhase(ViewingSyncPhase.UPLOADING_VIEWINGS)
+            val reply = backupGate.network(this@ViewingSyncWorker) { remote.append(addition) }
             currentCoroutineContext().ensureActive()
             store.acknowledge(key, addition, reply)
             publish(busy = true, message = null)
         }
         while (store.control.paused == 0L && !pauseRequested.value) {
-            val page = remote.pull(store.control.revision)
+            setPhase(ViewingSyncPhase.CHECKING)
+            val cursor = store.control.revision
+            val page = backupGate.network(this@ViewingSyncWorker) { remote.pull(cursor) }
             currentCoroutineContext().ensureActive()
             supportsMutations = page.mutationProtocol >= 1
             supportsBackupMutations = supportsMutations
@@ -299,7 +339,9 @@ class ViewingSyncWorker(private val store: ViewingSyncStore, remote: ViewingRemo
             if (page.mutationProtocol >= 1) {
                 baselineBootstrap.start()
                 while (baselineBootstrap.state.complete == 0L && !pauseRequested.value && store.control.paused == 0L) {
-                    val historical = remote.pull(baselineBootstrap.state.cursor)
+                    setPhase(ViewingSyncPhase.PREPARING)
+                    val cursor = baselineBootstrap.state.cursor
+                    val historical = backupGate.network(this@ViewingSyncWorker) { remote.pull(cursor) }
                     currentCoroutineContext().ensureActive()
                     baselineBootstrap.apply(historical)
                 }
@@ -312,7 +354,7 @@ class ViewingSyncWorker(private val store: ViewingSyncStore, remote: ViewingRemo
         for (candidate in store.resolution.recoverableMissingViewings().take(10)) {
             if (store.control.paused != 0L || pauseRequested.value) break
             try {
-                val lookup = remote.findViewing(candidate.key.removePrefix("log:"))
+                val lookup = backupGate.network(this@ViewingSyncWorker) { remote.findViewing(candidate.key.removePrefix("log:")) }
                 currentCoroutineContext().ensureActive()
                 if (lookup != null) {
                     val verified = verifyOriginalAddition(candidate)
@@ -325,13 +367,15 @@ class ViewingSyncWorker(private val store: ViewingSyncStore, remote: ViewingRemo
             }
         }
         if (supportsMutations && store.control.paused == 0L && !pauseRequested.value) {
+            if (store.pending > 0) setPhase(ViewingSyncPhase.PREPARING)
             store.ratings.seed()
             store.personalSeed.seedExisting()
         }
         while (supportsSelectedViewing && store.control.paused == 0L && !pauseRequested.value) {
             currentCoroutineContext().ensureActive()
             val (key, request) = store.selectedUploads.next() ?: break
-            val reply = remote.appendSelected(request)
+            setPhase(ViewingSyncPhase.UPLOADING_VIEWINGS)
+            val reply = backupGate.network(this@ViewingSyncWorker) { remote.appendSelected(request) }
             currentCoroutineContext().ensureActive()
             store.selectedUploads.acknowledge(key, request, reply)
             publish(busy = true, message = null)
@@ -339,7 +383,8 @@ class ViewingSyncWorker(private val store: ViewingSyncStore, remote: ViewingRemo
         while (supportsFilmRestore && store.control.paused == 0L && !pauseRequested.value) {
             currentCoroutineContext().ensureActive()
             val (key, request) = store.resolution.nextFilmRestore() ?: break
-            val reply = remote.restoreFilm(request)
+            setPhase(ViewingSyncPhase.RESOLVING_REVIEWS)
+            val reply = backupGate.network(this@ViewingSyncWorker) { remote.restoreFilm(request) }
             currentCoroutineContext().ensureActive()
             store.resolution.acknowledgeFilmRestore(key, request, reply)
             publish(busy = true, message = null)
@@ -348,7 +393,8 @@ class ViewingSyncWorker(private val store: ViewingSyncStore, remote: ViewingRemo
         while (store.control.paused == 0L && !pauseRequested.value) {
             currentCoroutineContext().ensureActive()
             val (key, request) = store.resolution.next() ?: break
-            val reply = remote.resolve(request)
+            setPhase(ViewingSyncPhase.RESOLVING_REVIEWS)
+            val reply = backupGate.network(this@ViewingSyncWorker) { remote.resolve(request) }
             currentCoroutineContext().ensureActive()
             store.resolution.acknowledge(key, request, reply)
             publish(busy = true, message = null)
@@ -356,7 +402,8 @@ class ViewingSyncWorker(private val store: ViewingSyncStore, remote: ViewingRemo
         while (supportsMutations && store.control.paused == 0L && !pauseRequested.value) {
             currentCoroutineContext().ensureActive()
             val (key, request) = store.deletedResolution.next() ?: break
-            val reply = remote.resolveDeleted(request)
+            setPhase(ViewingSyncPhase.RESOLVING_REVIEWS)
+            val reply = backupGate.network(this@ViewingSyncWorker) { remote.resolveDeleted(request) }
             currentCoroutineContext().ensureActive()
             store.deletedResolution.acknowledge(key, request, reply)
             publish(busy = true, message = null)
@@ -364,7 +411,8 @@ class ViewingSyncWorker(private val store: ViewingSyncStore, remote: ViewingRemo
         while (supportsMutations && store.control.paused == 0L && !pauseRequested.value) {
             currentCoroutineContext().ensureActive()
             val request = store.ratings.next() ?: break
-            val reply = remote.appendRating(request)
+            setPhase(ViewingSyncPhase.UPLOADING_RATINGS)
+            val reply = backupGate.network(this@ViewingSyncWorker) { remote.appendRating(request) }
             currentCoroutineContext().ensureActive()
             store.ratings.acknowledge(request, reply)
             publish(busy = true, message = null)
@@ -372,7 +420,8 @@ class ViewingSyncWorker(private val store: ViewingSyncStore, remote: ViewingRemo
         while (supportsMutations && store.control.paused == 0L && !pauseRequested.value) {
             currentCoroutineContext().ensureActive()
             val request = store.uploads.next() ?: break
-            val reply = remote.mutate(request)
+            setPhase(ViewingSyncPhase.UPLOADING_CHANGES)
+            val reply = backupGate.network(this@ViewingSyncWorker) { remote.mutate(request) }
             currentCoroutineContext().ensureActive()
             store.uploads.acknowledge(request, reply)
             publish(busy = true, message = null)

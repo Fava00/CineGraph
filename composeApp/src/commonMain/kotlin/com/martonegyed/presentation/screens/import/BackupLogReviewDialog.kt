@@ -28,11 +28,21 @@ import com.martonegyed.data.local.transfer.export.MovieLogBackupRow
 internal fun BackupLogReviewDialog(
     reviews: List<BackupLogReviewItem>,
     choose: (BackupLogReviewItem, BackupLogChoice, String?) -> Unit,
+    retry: (BackupLogReviewItem) -> Unit,
+    skip: (BackupLogReviewItem) -> Unit,
     close: () -> Unit
 ) {
     var selectedKey by remember { mutableStateOf<String?>(null) }
     var candidateKey by remember { mutableStateOf<String?>(null) }
+    var confirmSkip by remember { mutableStateOf(false) }
     val selected = reviews.firstOrNull { it.key == selectedKey }
+    if (confirmSkip && selected != null) {
+        AlertDialog(onDismissRequest = { confirmSkip = false }, title = { Text("Skip this viewing?") },
+            text = { Text("This viewing will not be restored from this backup. Existing library and account data will stay as they are.") },
+            confirmButton = { TextButton(onClick = { skip(selected) }) { Text("Skip viewing") } },
+            dismissButton = { TextButton(onClick = { confirmSkip = false }) { Text("Cancel") } })
+        return
+    }
     AlertDialog(
         onDismissRequest = close,
         title = { Text(selected?.title ?: "Backup viewings to review") },
@@ -44,6 +54,12 @@ internal fun BackupLogReviewDialog(
                         itemCard(review) { selectedKey = review.key; candidateKey = null }
                     }
                 } else {
+                    if (selected.syncBlocked) {
+                        item { Text("This viewing is waiting for its account sync state to be resolved. Check Account for sync issues or entries needing review, then try again.") }
+                        item { backupVersion("Backup", selected.incoming) }
+                        item { OutlinedButton(onClick = { retry(selected); selectedKey = null }, modifier = Modifier.fillMaxWidth()) { Text("Try again") } }
+                        item { TextButton(onClick = { confirmSkip = true }) { Text("Skip this viewing") } }
+                    } else {
                     item { Text(selected.reason, style = MaterialTheme.typography.bodySmall) }
                     if (selected.candidates.size <= 1) item { backupVersion("This device", selected.local) }
                     else {
@@ -80,6 +96,7 @@ internal fun BackupLogReviewDialog(
                         }
                     }
                     if (!selected.canKeepBoth) item { Text("Resolve the film before choosing a viewing.") }
+                    }
                 }
             }
         },

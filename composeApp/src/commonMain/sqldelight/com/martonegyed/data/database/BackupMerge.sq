@@ -78,6 +78,9 @@ insertRecord:
 INSERT INTO BackupMergeRecord(kind, recordKey, stableId, movieKey, listKey, payload)
 VALUES (:kind, :recordKey, :stableId, :movieKey, :listKey, :payload);
 
+notifyStagedRecords:
+UPDATE BackupMergeRecord SET applied = applied WHERE 0;
+
 missingMovies:
 SELECT count(*) FROM BackupMergeRecord r WHERE r.movieKey IS NOT NULL AND NOT EXISTS (
     SELECT 1 FROM BackupMergeRecord m WHERE m.kind = 'movies' AND m.recordKey = r.movieKey
@@ -94,11 +97,26 @@ SELECT count(*) FROM BackupMergeRecord WHERE kind = :kind;
 countPendingRecords:
 SELECT count(*) FROM BackupMergeRecord WHERE applied = 0;
 
+countPendingKind:
+SELECT count(*) FROM BackupMergeRecord WHERE kind = :kind AND applied = 0;
+
+countAppliedRecords:
+SELECT count(*) FROM BackupMergeRecord WHERE applied = 1;
+
+countUnreviewedKind:
+SELECT count(*) FROM BackupMergeRecord b WHERE b.kind = :kind AND b.applied = 0
+AND NOT EXISTS (SELECT 1 FROM BackupMergeReview r WHERE r.kind = b.kind AND r.recordKey = b.recordKey);
+
 countReviews:
 SELECT count(*) FROM BackupMergeReview;
 
 records:
 SELECT * FROM BackupMergeRecord WHERE kind = :kind ORDER BY recordKey;
+
+pendingLogsForMovie:
+SELECT b.*, r.reason AS reviewReason FROM BackupMergeRecord b
+LEFT JOIN BackupMergeReview r ON r.kind = b.kind AND r.recordKey = b.recordKey
+WHERE b.kind = 'logs' AND b.movieKey = :movieKey AND b.applied = 0 ORDER BY b.rowid;
 
 recordsAfter:
 SELECT rowid AS rowId, recordKey, payload FROM BackupMergeRecord WHERE kind = :kind AND rowid > :afterRowId
@@ -108,8 +126,80 @@ pendingAfter:
 SELECT rowid AS rowId, * FROM BackupMergeRecord WHERE kind = :kind AND applied = 0 AND rowid > :afterRowId
 ORDER BY rowid LIMIT 500;
 
+pendingWithReviewAfter:
+SELECT b.rowid AS rowId, b.recordKey, b.payload,
+    CAST(CASE WHEN r.kind IS NULL THEN 0 ELSE 1 END AS INTEGER) AS alreadyReviewed
+FROM BackupMergeRecord b NOT INDEXED
+LEFT JOIN BackupMergeReview r ON r.kind = b.kind AND r.recordKey = b.recordKey
+WHERE b.kind = :kind AND b.applied = 0 AND b.rowid > :afterRowId
+ORDER BY b.rowid LIMIT 500;
+
+readyMovieBatch:
+SELECT b.recordKey, b.payload FROM BackupMergeRecord b NOT INDEXED
+WHERE b.kind = 'movies' AND b.applied = 0 AND NOT EXISTS (
+    SELECT 1 FROM BackupMergeReview r WHERE r.kind = b.kind AND r.recordKey = b.recordKey
+)
+ORDER BY b.rowid LIMIT :batchLimit;
+
+countReadyMovies:
+SELECT count(*) FROM BackupMergeRecord b
+WHERE b.kind = 'movies' AND b.applied = 0 AND NOT EXISTS (
+    SELECT 1 FROM BackupMergeReview r WHERE r.kind = b.kind AND r.recordKey = b.recordKey
+);
+
+readyLogBatch:
+SELECT b.recordKey, b.payload FROM BackupMergeRecord b NOT INDEXED
+JOIN BackupMergeMovieMap m ON m.recordKey = b.movieKey
+JOIN MovieEntity film ON film.stableId = m.movieStableId
+WHERE b.kind = 'logs' AND b.applied = 0 AND NOT EXISTS (
+    SELECT 1 FROM BackupMergeReview r WHERE r.kind = b.kind AND r.recordKey = b.recordKey
+)
+ORDER BY b.rowid LIMIT :batchLimit;
+
+countReadyLogs:
+SELECT count(*) FROM BackupMergeRecord b
+JOIN BackupMergeMovieMap m ON m.recordKey = b.movieKey
+JOIN MovieEntity film ON film.stableId = m.movieStableId
+WHERE b.kind = 'logs' AND b.applied = 0 AND NOT EXISTS (
+    SELECT 1 FROM BackupMergeReview r WHERE r.kind = b.kind AND r.recordKey = b.recordKey
+);
+
+readyCreditBatch:
+SELECT b.rowid AS rowId, b.recordKey, b.payload, film.id AS movieId, m.added
+FROM BackupMergeRecord b NOT INDEXED
+JOIN BackupMergeMovieMap m ON m.recordKey = b.movieKey
+JOIN MovieEntity film ON film.stableId = m.movieStableId
+WHERE b.kind = 'people' AND b.applied = 0 AND NOT EXISTS (
+    SELECT 1 FROM BackupMergeReview r WHERE r.kind = b.kind AND r.recordKey = b.recordKey
+)
+ORDER BY b.rowid LIMIT :batchLimit;
+
+readyAuxiliaryBatch:
+SELECT b.recordKey, b.payload FROM BackupMergeRecord b NOT INDEXED
+WHERE b.kind = :kind AND b.applied = 0 AND NOT EXISTS (
+    SELECT 1 FROM BackupMergeReview r WHERE r.kind = b.kind AND r.recordKey = b.recordKey
+)
+AND (b.kind != 'listEntries' OR (
+    EXISTS (SELECT 1 FROM BackupMergeMovieMap m JOIN MovieEntity film ON film.stableId = m.movieStableId WHERE m.recordKey = b.movieKey)
+    AND EXISTS (SELECT 1 FROM BackupMergeListMap m JOIN CustomList l ON l.stableId = m.listStableId WHERE m.recordKey = b.listKey)
+))
+ORDER BY b.rowid LIMIT :batchLimit;
+
 markApplied:
 UPDATE BackupMergeRecord SET applied = 1 WHERE kind = :kind AND recordKey = :recordKey;
+
+markAppliedPeopleRange:
+UPDATE BackupMergeRecord NOT INDEXED SET applied = 1
+WHERE kind = 'people' AND applied = 0 AND rowid > :afterRowId AND rowid <= :throughRowId
+AND NOT EXISTS (
+    SELECT 1 FROM BackupMergeReview r
+    WHERE r.kind = BackupMergeRecord.kind AND r.recordKey = BackupMergeRecord.recordKey
+)
+AND EXISTS (
+    SELECT 1 FROM BackupMergeMovieMap m
+    JOIN MovieEntity film ON film.stableId = m.movieStableId
+    WHERE m.recordKey = BackupMergeRecord.movieKey
+);
 
 hasReview:
 SELECT count(*) FROM BackupMergeReview WHERE kind = :kind AND recordKey = :recordKey;
@@ -139,6 +229,9 @@ deferredViewingCount:
 SELECT count(*) FROM BackupMergeDeferredChange d WHERE d.kind = 'watched'
 OR (d.kind = 'log' AND NOT EXISTS(SELECT 1 FROM ViewingIncomingReview r WHERE r.recordKey='log:'||d.stableId));
 
+pendingViewingCount:
+SELECT count(*) FROM BackupMergeDeferredChange WHERE kind IN ('pending_watched', 'pending_log');
+
 hasDeferred:
 SELECT count(*) FROM BackupMergeDeferredChange WHERE kind = :kind AND stableId = :stableId;
 
@@ -162,6 +255,16 @@ UPDATE BackupMergeReview SET decision = :decision WHERE kind = :kind AND recordK
 
 removeReview:
 DELETE FROM BackupMergeReview WHERE kind = :kind AND recordKey = :recordKey;
+
+skipMovieReviews:
+DELETE FROM BackupMergeReview WHERE (kind = 'movies' AND recordKey = :movieKey)
+OR EXISTS (SELECT 1 FROM BackupMergeRecord b WHERE b.kind = BackupMergeReview.kind
+AND b.recordKey = BackupMergeReview.recordKey AND b.movieKey = :movieKey
+AND b.kind IN ('logs', 'people', 'listEntries') AND b.applied = 0);
+
+skipMovieRecords:
+UPDATE BackupMergeRecord SET applied = 1 WHERE applied = 0 AND
+((kind = 'movies' AND recordKey = :movieKey) OR (movieKey = :movieKey AND kind IN ('logs', 'people', 'listEntries')));
 
 logDecision:
 SELECT * FROM BackupLogDecision WHERE backupStableId = :backupStableId AND snapshot = :snapshot;

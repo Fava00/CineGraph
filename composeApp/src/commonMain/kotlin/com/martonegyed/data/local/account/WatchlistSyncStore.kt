@@ -16,7 +16,15 @@ class WatchlistSyncStore(internal val db: CineGraphDatabase, private val ownerId
     val cursor get() = q.control().executeAsOne().revision
     val backupPending get() = db.backupMergeQueries.deferredWatchlistCount().executeAsOne()
     val pending get() = db.watchlistSyncQueries.pendingCount().executeAsOne() + backupPending
-    internal fun reconcileBackup() = BackupWatchlistReconciliation(db).reconcile()
+    internal fun reconcileBackup() = db.transactionWithResult {
+        val moved = BackupWatchlistReconciliation(db).reconcile()
+        db.watchlistSyncQueries.conflicts().executeAsList().forEach { conflict ->
+            val operation = db.watchlistSyncQueries.pendingByOperation(conflict.operationId).executeAsOneOrNull()
+            val reply = runCatching { json.decodeFromString<WatchlistReply>(requireNotNull(conflict.conflict)) }.getOrNull()
+            if (operation != null && reply != null) rebaseNewViewingFilm(operation, reply)
+        }
+        moved
+    }
     fun pause(value: Boolean) = q.setPaused(if (value) 1 else 0)
     fun remoteId(operation: WatchlistPendingOperation): String = q.remoteIdentity(operation.movieStableId).executeAsOneOrNull() ?: operation.movieStableId
 
@@ -43,7 +51,29 @@ class WatchlistSyncStore(internal val db: CineGraphDatabase, private val ownerId
             require(movie.inWatchlist == (operation.inWatchlist == 1L) && movie.deletedAt == null)
             link(movie, operation.movieStableId)
             outbox.acknowledge(operation.operationId, movie.version)
-        } else outbox.conflict(operation.operationId, json.encodeToString(reply))
+        } else if (!rebaseNewViewingFilm(operation, reply)) outbox.conflict(operation.operationId, json.encodeToString(reply))
+    }
+
+    private fun rebaseNewViewingFilm(operation: WatchlistPendingOperation, reply: WatchlistReply): Boolean {
+        val movie = reply.movie ?: return false
+        val local = operation.movieStableId
+        val remote = stableKey(movie.id)
+        val current = db.watchlistSyncQueries.pendingByOperation(operation.operationId).executeAsOneOrNull() ?: return false
+        val viewing = db.viewingSyncQueries.record("movie:$local").executeAsOneOrNull()
+        val dirty = q.dirty(local).executeAsOneOrNull()
+        if (reply.status != "conflict" || current.expectedVersion != 0L || current.inWatchlist != 1L ||
+            dirty?.inWatchlist != 1L || movie.deletedAt != null || movie.version != 1L || movie.inWatchlist ||
+            stableKey(remoteId(current)) != remote || q.version(local).executeAsOneOrNull() != null ||
+            viewing?.state != "sent" || viewing.movieStableId != local || viewing.logStableId != null ||
+            q.localIdentity(remote).executeAsOneOrNull()?.let { it != local } == true ||
+            q.remoteIdentity(local).executeAsOneOrNull()?.let { stableKey(it) != remote } == true ||
+            !db.canReceiveIdentity(movie, local)) return false
+        validate(movie)
+        link(movie, local)
+        db.watchlistSyncQueries.saveRemoteVersion(local, movie.version)
+        q.clearPending(local)
+        q.removeConflict(remote)
+        return true
     }
 
     fun applyPage(page: WatchlistPage) = db.transaction {

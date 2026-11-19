@@ -20,7 +20,7 @@ fun ViewingSyncCard(worker: ViewingSyncWorker, globallyPaused: Boolean = false) 
                 state.failed -> "Sync needs attention"
                 globallyPaused -> "Sync paused or waiting for Wi-Fi"
                 visibleBusy && state.retrying -> "Sync interrupted. Retrying..."
-                visibleBusy -> "Syncing viewing history"
+                visibleBusy -> viewingSyncPhaseLabel(state.phase) + if (state.pending > 0) " · ${state.pending} changes pending" else ""
                 state.paused -> "Paused"
                 !state.enabled -> "Not enabled"
                 state.pending > 0 -> "${state.pending} changes pending"

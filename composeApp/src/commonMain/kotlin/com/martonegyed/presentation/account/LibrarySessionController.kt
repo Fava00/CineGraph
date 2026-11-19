@@ -33,6 +33,8 @@ sealed interface LibrarySessionState {
     data object Failed : LibrarySessionState
 }
 
+internal data class BackupCheckpointProgress(val phase: String, val moviesRemaining: Long?, val logsRemaining: Long?)
+
 class LibraryRuntime internal constructor(
     val owner: LibraryOwner,
     val application: KoinApplication,
@@ -81,7 +83,54 @@ class LibrarySessionController(
             }
         }
 
-    internal suspend fun applyStagedBackup(owner: LibraryOwner) {
+    internal suspend fun <T> withBackupSyncHandoffAndDriver(owner: LibraryOwner, action: (CineGraphDatabase, SqlDriver) -> T): T =
+        withBackupSyncHandoff(owner) { database ->
+            val runtime = checkNotNull(current) { "No library is open." }
+            action(database, runtime.application.koin.get<SqlDriver>())
+        }
+
+    internal suspend fun runCheckpointedBackup(owner: LibraryOwner,
+        onProgress: ((BackupCheckpointProgress) -> Unit)? = null, onBatch: (String, Int) -> Unit = { _, _ -> }) {
+        val context = currentCoroutineContext()
+        suspend fun batch(phase: String): Int {
+            context.ensureActive()
+            val completed = withBackupSyncHandoff(owner) { database ->
+                val worker = mutableSync.value
+                val watchlistEnabled = database.watchlistSyncQueries.tracking().executeAsOne().enabled == 1L
+                val viewingEnabled = database.viewingSyncQueries.control().executeAsOne().enabled == 1L
+                check(!watchlistEnabled || worker != null) { "Watchlist synchronization is unavailable for this account." }
+                check(!viewingEnabled || worker?.viewings != null) { "Viewing synchronization is unavailable for this account." }
+                val handoff = com.martonegyed.data.local.account.BackupMergeHandoff(database)
+                val userId = (owner as? LibraryOwner.Account)?.userId
+                val supported = worker?.viewings?.supportsBackupMutations == true
+                var wakeSync = false
+                val count = when (phase) {
+                    "movies" -> handoff.applyNextMovieBatch(50, userId, supported) { context.ensureActive() }.let { wakeSync = it.applied > 0; it.examined }
+                    "logs" -> handoff.applyNextLogBatch(50, userId, supported) { context.ensureActive() }.let { wakeSync = it.applied > 0; it.examined }
+                    "people" -> handoff.applyNextCreditBatch(500, userId, supported) { context.ensureActive() }.applied
+                    else -> handoff.applyNextAuxiliaryBatch(phase, 50, userId, supported) { context.ensureActive() }.examined
+                }
+                if (wakeSync && worker != null && mutableSync.value === worker) {
+                    worker.retry()
+                    worker.viewings?.retry()
+                }
+                if (onProgress != null && count > 0 && (phase == "movies" || phase == "logs")) {
+                    val q = database.backupMergeQueries
+                    onProgress(BackupCheckpointProgress(phase, q.countUnreviewedKind("movies").executeAsOne(),
+                        q.countUnreviewedKind("logs").executeAsOne()))
+                }
+                count
+            }
+            if (completed > 0) onBatch(phase, completed)
+            return completed
+        }
+        for (phase in listOf("movies", "logs", "people", "customLists", "listEntries", "ignoredMovies")) {
+            onProgress?.invoke(BackupCheckpointProgress(phase, null, null))
+            while (batch(phase) > 0) kotlinx.coroutines.yield()
+        }
+    }
+
+    internal suspend fun applyStagedBackup(owner: LibraryOwner, onProgress: (com.martonegyed.data.local.transfer.export.BackupMergeProgress) -> Unit = {}) {
         val context = currentCoroutineContext()
         val completedWorker = withBackupSyncHandoff(owner) { database ->
             val worker = mutableSync.value
@@ -90,7 +139,7 @@ class LibrarySessionController(
             check(!watchlistEnabled || worker != null) { "Watchlist synchronization is unavailable for this account." }
             check(!viewingEnabled || worker?.viewings != null) { "Viewing synchronization is unavailable for this account." }
             com.martonegyed.data.local.account.BackupMergeHandoff(database).apply(
-                (owner as? LibraryOwner.Account)?.userId, worker?.viewings?.supportsBackupMutations == true
+                (owner as? LibraryOwner.Account)?.userId, worker?.viewings?.supportsBackupMutations == true, onProgress
             ) { context.ensureActive() }
             worker
         }
@@ -120,6 +169,43 @@ class LibrarySessionController(
             completedWorker.retry()
             completedWorker.viewings?.retry()
         }
+    }
+
+    internal suspend fun retryBackupSyncReview(owner: LibraryOwner, kind: String, key: String, snapshot: Any): Boolean {
+        val context = currentCoroutineContext()
+        return withBackupSyncHandoff(owner) { database ->
+            checkBackupSyncReviewSnapshot(database, kind, key, snapshot)
+            val worker = mutableSync.value
+            val watchlistEnabled = database.watchlistSyncQueries.tracking().executeAsOne().enabled == 1L
+            val viewingEnabled = database.viewingSyncQueries.control().executeAsOne().enabled == 1L
+            check(!watchlistEnabled || worker != null) { "Watchlist synchronization is unavailable for this account." }
+            check(!viewingEnabled || worker?.viewings != null) { "Viewing synchronization is unavailable for this account." }
+            val applied = com.martonegyed.data.local.account.BackupMergeHandoff(database).retrySyncReview(
+                kind, key, (owner as? LibraryOwner.Account)?.userId, worker?.viewings?.supportsBackupMutations == true
+            ) { context.ensureActive() }
+            if (applied && worker != null && mutableSync.value === worker) {
+                worker.retry()
+                worker.viewings?.retry()
+            }
+            applied
+        }
+    }
+
+    internal suspend fun skipBackupSyncReview(owner: LibraryOwner, kind: String, key: String, snapshot: Any) {
+        val context = currentCoroutineContext()
+        withBackupSyncHandoff(owner) { database ->
+            checkBackupSyncReviewSnapshot(database, kind, key, snapshot)
+            com.martonegyed.data.local.account.BackupMergeHandoff(database).skipSyncReview(kind, key) { context.ensureActive() }
+        }
+    }
+
+    private fun checkBackupSyncReviewSnapshot(database: CineGraphDatabase, kind: String, key: String, snapshot: Any) {
+        val current = when (kind) {
+            "movies" -> com.martonegyed.data.local.transfer.export.BackupMovieReviews(database).items().singleOrNull { it.key == key }
+            "logs" -> com.martonegyed.data.local.transfer.export.BackupLogReviews(database).items().singleOrNull { it.key == key }
+            else -> null
+        }
+        check(current == snapshot) { "This backup entry changed. Please review it again." }
     }
 
     internal suspend fun resolveBackupList(owner: LibraryOwner,

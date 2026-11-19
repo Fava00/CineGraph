@@ -52,6 +52,7 @@ class WatchlistSyncWorker(
             mutable.update { it.copy(retrying = retryingCount.value > 0) }
         })
     private val lock = Mutex()
+    private val backupGate = BackupSyncGate()
     private val mutable = MutableStateFlow(WatchlistSyncStatus())
     val state = mutable.asStateFlow()
     private var started = false
@@ -66,7 +67,7 @@ class WatchlistSyncWorker(
     private val pauseRequested = MutableStateFlow(false)
     private val remoteWake = Channel<Unit>(Channel.CONFLATED)
 
-    internal suspend fun <T> exclusiveForBackup(action: suspend () -> T): T = lock.withLock {
+    internal suspend fun <T> exclusiveForBackup(action: suspend () -> T): T = backupGate.checkpoint {
         val viewingWorker = viewings
         if (viewingWorker == null) action() else viewingWorker.exclusiveForBackup(action)
     }
@@ -118,7 +119,7 @@ class WatchlistSyncWorker(
             completed, completed + store.outbox.readyCount, downloading, pauseRequested.value, store.backupPending, failure, lastFailure, userInitiated, retryingCount.value > 0)
     }
 
-    private suspend fun guarded(enabling: Boolean = false, userAction: Boolean = false, block: suspend () -> Unit) = lock.withLock {
+    private suspend fun guarded(enabling: Boolean = false, userAction: Boolean = false, block: suspend () -> Unit) = lock.withLock { backupGate.local(this@WatchlistSyncWorker) {
         userInitiated = enabling || userAction
         try { block() }
         catch (error: CancellationException) { throw error }
@@ -131,11 +132,12 @@ class WatchlistSyncWorker(
             publish(message = failureMessage)
         }
         finally { userInitiated = false; mutable.value = mutable.value.copy(userInitiated = false) }
-    }
+    } }
 
     fun enable() { scope.launch { guarded(enabling = true) {
         publish(busy = true, message = null)
-        val first = remote.pull(store.cursor)
+        val cursor = store.cursor
+        val first = backupGate.network(this@WatchlistSyncWorker) { remote.pull(cursor) }
         store.outbox.enable()
         store.pause(false)
         store.applyPage(first)
@@ -181,7 +183,7 @@ class WatchlistSyncWorker(
                 val batch = store.outbox.batch(4)
                 if (batch.isEmpty()) break
                 val requests = batch.map { it to store.remoteId(it) }
-                val results = coroutineScope {
+                val results = backupGate.network(this@WatchlistSyncWorker) { coroutineScope {
                     requests.map { (operation, remoteId) ->
                         async {
                             try { Result.success(remote.push(operation, remoteId)) }
@@ -189,7 +191,7 @@ class WatchlistSyncWorker(
                             catch (error: Exception) { Result.failure(error) }
                         }
                     }.awaitAll()
-                }
+                } }
                 currentCoroutineContext().ensureActive()
                 var failure: Throwable? = null
                 batch.zip(results).forEach { (operation, result) ->
@@ -211,7 +213,8 @@ class WatchlistSyncWorker(
                     publish(message = null)
                     return
                 }
-                val page = remote.pull(store.cursor)
+                val cursor = store.cursor
+                val page = backupGate.network(this@WatchlistSyncWorker) { remote.pull(cursor) }
                 currentCoroutineContext().ensureActive()
                 store.applyPage(page)
                 if (page.changes.size < 100) break
