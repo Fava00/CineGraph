@@ -53,7 +53,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -82,6 +81,8 @@ import com.martonegyed.presentation.screens.details.MovieDetailScreen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.koin.core.parameter.parametersOf
+import com.martonegyed.presentation.components.common.AppTopBar
+import kotlin.time.Duration.Companion.milliseconds
 
 data class MoviePickerResultsScreen(
     val request: MoviePickerRequest
@@ -105,7 +106,7 @@ data class MoviePickerResultsScreen(
         Scaffold(
             containerColor = Color(0xFF14181C),
             topBar = {
-                TopAppBar(
+                AppTopBar(
                     title = { Text("Movie Picker") },
                     navigationIcon = {
                         IconButton(onClick = { navigator.pop() }) {
@@ -227,7 +228,7 @@ private fun MoviePickerSwipeDeck(
 
     LaunchedEffect(uiState.showUndo, uiState.lastRemoved?.stableKey()) {
         if (uiState.showUndo && uiState.lastRemoved != null) {
-            delay(3_000)
+            delay(3_000.milliseconds)
             onDismissUndo()
         }
     }

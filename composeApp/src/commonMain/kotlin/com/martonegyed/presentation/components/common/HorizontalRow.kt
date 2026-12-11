@@ -16,6 +16,7 @@ fun <T> HorizontalRow(
     items: List<T>,
     modifier: Modifier = Modifier,
     key: ((T) -> Any)? = null,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp),
     itemContent: @Composable LazyItemScope.(T) -> Unit
 ) {
     val listState = rememberLazyListState()
@@ -23,7 +24,7 @@ fun <T> HorizontalRow(
     LazyRow(
         state = listState,
         modifier = modifier.mouseDragScroll(listState),
-        contentPadding = PaddingValues(horizontal = 16.dp),
+        contentPadding = contentPadding,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         items(items) { item ->

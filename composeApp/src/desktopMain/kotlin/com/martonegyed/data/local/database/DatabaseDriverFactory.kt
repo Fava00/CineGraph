@@ -3,10 +3,19 @@ package com.martonegyed.data.local.database
 import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import java.io.File
+import com.martonegyed.domain.model.LibraryOwner
 
-actual class DatabaseDriverFactory {
-    actual fun createDriver(): SqlDriver = openDesktopDatabase(
-        File(System.getProperty("user.home"), ".cinegraph/cinegraph.db")
+actual class DatabaseDriverFactory(
+    private val directory: File = File(System.getProperty("user.home"), ".cinegraph")
+) {
+    actual fun discardAccountLibrary(owner: LibraryOwner.Account) {
+        val name = owner.databaseName()
+        val files = listOf(name, "$name-wal", "$name-shm", "$name-journal").map { File(directory, it) } +
+            directory.listFiles().orEmpty().filter { it.name.startsWith("$name.before-v") && it.name.endsWith(".bak") }
+        files.forEach { check(!it.exists() || it.delete()) { "Could not remove the account library." } }
+    }
+    actual fun createDriver(owner: LibraryOwner): SqlDriver = openDesktopDatabase(
+        File(directory, owner.databaseName())
     )
 }
 

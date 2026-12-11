@@ -3,8 +3,6 @@ package com.martonegyed.presentation.screens.statistics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,15 +16,13 @@ import cafe.adriel.voyager.koin.koinScreenModel
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 
-import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.rememberDrawerState
 import cafe.adriel.voyager.navigator.Navigator
 import com.martonegyed.core.ui.adaptive.AdaptiveLayout
 import com.martonegyed.core.ui.adaptive.AdaptiveScaffoldTokens
 import com.martonegyed.core.ui.adaptive.StatisticsScreenTokens
 import com.martonegyed.presentation.analytics.StatRange
-import com.martonegyed.presentation.components.common.AppDrawer
+import com.martonegyed.presentation.components.common.AppBackButton
+import com.martonegyed.presentation.components.common.AppTopBar
 import com.martonegyed.presentation.components.statistics.StatisticsFilterPanel
 import com.martonegyed.presentation.components.statistics.StatisticsHeroColumn
 import com.martonegyed.presentation.components.statistics.StatisticsHeroRow
@@ -34,7 +30,10 @@ import com.martonegyed.presentation.components.statistics.StatisticsResultCard
 import com.martonegyed.presentation.screens.movies.CollectionType
 import com.martonegyed.presentation.screens.movies.MovieCollectionScreen
 import com.martonegyed.presentation.components.analytics.*
-import kotlinx.coroutines.launch
+import com.martonegyed.presentation.screens.insights.InsightPeriod
+import com.martonegyed.presentation.screens.insights.InsightsSectionTopBar
+import com.martonegyed.presentation.screens.insights.LocalInsightPeriod
+import org.koin.core.parameter.parametersOf
 import kotlin.time.ExperimentalTime
 
 
@@ -44,11 +43,14 @@ class StatisticsScreen : Screen {
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
-        val screenModel = koinScreenModel<StatisticsScreenModel>()
+        val sharedPeriod = LocalInsightPeriod.current
+        val period = sharedPeriod?.period
+        val screenModel = koinScreenModel<StatisticsScreenModel>(parameters = { parametersOf(period) })
         val requestedState by screenModel.state.collectAsState()
         val state = rememberAnalyticsResult(requestedState, !requestedState.isLoading && !requestedState.isUpdating) ?: requestedState
-        val drawerState = rememberDrawerState(DrawerValue.Closed)
-        val scope = rememberCoroutineScope()
+        LaunchedEffect(period) {
+            if (period != null) screenModel.setRange(period.range, period.year, period.month)
+        }
 
         val colors = MaterialTheme.colorScheme
 
@@ -59,7 +61,9 @@ class StatisticsScreen : Screen {
             screenModel.setMetric(metric)
         }
         val onRangeChange: (StatRange, Int?, Int?) -> Unit = { range, year, month ->
-            screenModel.setRange(range, year, month)
+            if (sharedPeriod != null) {
+                sharedPeriod.setPeriod(InsightPeriod(range, year, month).normalized(requestedState.availableYears, requestedState.availableMonthsByYear))
+            } else screenModel.setRange(range, year, month)
         }
         val onSeeAll: () -> Unit = {
             if (!requestedState.isLoading && !requestedState.isUpdating) {
@@ -68,69 +72,54 @@ class StatisticsScreen : Screen {
             }
         }
 
-        ModalNavigationDrawer(
-            drawerState = drawerState,
-            drawerContent = {
-                AppDrawer(
-                    navigator = navigator,
-                    currentScreen = this@StatisticsScreen,
-                    closeDrawer = { scope.launch { drawerState.close() } }
+        Scaffold(
+            containerColor = colors.background,
+            topBar = {
+                if (sharedPeriod != null) InsightsSectionTopBar(navigator)
+                else AppTopBar(
+                    title = { Text("Statistics", fontWeight = FontWeight.Bold) },
+                    navigationIcon = { AppBackButton(navigator) }
                 )
             }
-        ) {
-            Scaffold(
-                containerColor = colors.background,
-                topBar = {
-                    TopAppBar(
-                        title = { Text("Statistics", color = colors.onPrimary, fontWeight = FontWeight.Bold) },
-                        navigationIcon = {
-                            IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                                Icon(Icons.Default.Menu, contentDescription = "Menu", tint = colors.onSurface)
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.primary)
-                    )
-                }
-            ) { padding ->
-                AdaptiveLayout(
-                    modifier = Modifier.fillMaxSize().padding(padding)
-                ) { adaptive ->
-                    val scaffoldTokens = adaptive.tokens.scaffold
-                    val statsTokens = adaptive.tokens.statisticsScreen
+        ) { padding ->
+            AdaptiveLayout(
+                modifier = Modifier.fillMaxSize().padding(padding)
+            ) { adaptive ->
+                val scaffoldTokens = adaptive.tokens.scaffold
+                val statsTokens = adaptive.tokens.statisticsScreen
 
-                    if (state.isLoading) {
-                        StatisticsLoadingContent(statsTokens.useTwoPaneLayout,
-                            PaddingValues(scaffoldTokens.horizontalPadding, scaffoldTokens.verticalPadding))
-                        return@AdaptiveLayout
+                if (state.isLoading) {
+                    StatisticsLoadingContent(statsTokens.useTwoPaneLayout,
+                        PaddingValues(scaffoldTokens.horizontalPadding, scaffoldTokens.verticalPadding))
+                    return@AdaptiveLayout
+                }
+                Box(Modifier.fillMaxSize()) {
+                    if (statsTokens.useTwoPaneLayout) {
+                        StatisticsExpandedContent(
+                            state = state,
+                            filterState = requestedState,
+                            navigator = navigator,
+                            statsTokens = statsTokens,
+                            scaffoldTokens = scaffoldTokens,
+                            onEntityChange = onEntityChange,
+                            onMetricChange = onMetricChange,
+                            onRangeChange = onRangeChange,
+                            onSeeAll = onSeeAll
+                        )
+                    } else {
+                        StatisticsCompactContent(
+                            state = state,
+                            filterState = requestedState,
+                            navigator = navigator,
+                            statsTokens = statsTokens,
+                            scaffoldTokens = scaffoldTokens,
+                            onEntityChange = onEntityChange,
+                            onMetricChange = onMetricChange,
+                            onRangeChange = onRangeChange,
+                            onSeeAll = onSeeAll
+                        )
                     }
-                    Box(Modifier.fillMaxSize()) {
-                        if (statsTokens.useTwoPaneLayout) {
-                            StatisticsExpandedContent(
-                                state = state,
-                                filterState = requestedState,
-                                navigator = navigator,
-                                statsTokens = statsTokens,
-                                scaffoldTokens = scaffoldTokens,
-                                onEntityChange = onEntityChange,
-                                onMetricChange = onMetricChange,
-                                onRangeChange = onRangeChange,
-                                onSeeAll = onSeeAll
-                            )
-                        } else {
-                            StatisticsCompactContent(
-                                state = state,
-                                filterState = requestedState,
-                                navigator = navigator,
-                                statsTokens = statsTokens,
-                                scaffoldTokens = scaffoldTokens,
-                                onEntityChange = onEntityChange,
-                                onMetricChange = onMetricChange,
-                                onRangeChange = onRangeChange,
-                                onSeeAll = onSeeAll
-                            )
-                        }
-                        AnalyticsRefreshIndicator(requestedState.isUpdating)
-                    }
+                    AnalyticsRefreshIndicator(requestedState.isUpdating)
                 }
             }
         }

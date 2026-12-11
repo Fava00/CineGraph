@@ -1,0 +1,23 @@
+CREATE TABLE ViewingBaselineBootstrap (
+    id INTEGER NOT NULL PRIMARY KEY CHECK(id=1),
+    cursor INTEGER NOT NULL DEFAULT 0,
+    target INTEGER,
+    complete INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO ViewingBaselineBootstrap(id) VALUES(1);
+
+state:
+SELECT * FROM ViewingBaselineBootstrap WHERE id=1;
+
+start:
+UPDATE ViewingBaselineBootstrap SET target=:target WHERE id=1 AND target IS NULL AND complete=0;
+
+advance:
+UPDATE ViewingBaselineBootstrap SET cursor=:cursor WHERE id=1;
+
+finish:
+UPDATE ViewingBaselineBootstrap SET complete=1 WHERE id=1;
+
+restart:
+UPDATE ViewingBaselineBootstrap SET cursor=0,target=NULL,complete=0 WHERE id=1;
+

@@ -1,0 +1,9 @@
+viewingHistory:
+SELECT log.id AS viewingId, m.id, m.name, m.year, m.posterPath, m.tmdbId, m.letterboxdUri, m.imdbId,
+    NULLIF(TRIM(log.watchedDate), '') AS viewedOn, log.rating, log.isRewatch
+FROM MovieLogEntity log
+JOIN MovieEntity m ON m.id = log.movieId
+JOIN LibraryMovieEntity library ON library.movieId = m.id
+WHERE library.isWatched = 1
+    AND (UPPER(log.sourceType) NOT IN ('RATINGS', 'MANUAL_RATING') OR NULLIF(TRIM(log.watchedDate), '') IS NOT NULL)
+ORDER BY viewedOn IS NULL, viewedOn DESC, log.id DESC;

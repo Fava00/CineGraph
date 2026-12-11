@@ -1,0 +1,12 @@
+CREATE TABLE ViewingPairChoiceQueue (
+    mergeOperationId TEXT NOT NULL PRIMARY KEY,
+    operationId TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16)))),
+    sourceId TEXT NOT NULL,
+    targetId TEXT NOT NULL,
+    choice TEXT NOT NULL,
+    sourceSnapshot TEXT NOT NULL,
+    targetSnapshot TEXT NOT NULL,
+    payload TEXT,
+    attempted INTEGER NOT NULL DEFAULT 0,
+    issue TEXT
+);

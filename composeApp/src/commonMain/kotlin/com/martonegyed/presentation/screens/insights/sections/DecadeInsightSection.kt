@@ -177,7 +177,7 @@ fun DecadeInsightSection(
 
     SectionCard(
 
-        title = "Decades",
+        title = "Release decades",
         subtitle = topBucket?.let { "${it.label} is your most watched era with ${it.count} films." }
             ?: "Your decade breakdown."
     ) {

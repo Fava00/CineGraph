@@ -1,0 +1,25 @@
+CREATE TABLE ViewingDeletedResolutionQueue (
+    recordKey TEXT NOT NULL PRIMARY KEY,
+    operationId TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+    dirtySequence INTEGER,
+    localSnapshot TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
+
+queue:
+INSERT INTO ViewingDeletedResolutionQueue(recordKey,dirtySequence,localSnapshot,payload) VALUES(:recordKey,:dirtySequence,:localSnapshot,:payload);
+
+setPayload:
+UPDATE ViewingDeletedResolutionQueue SET payload=:payload WHERE recordKey=:recordKey;
+
+item:
+SELECT * FROM ViewingDeletedResolutionQueue WHERE recordKey=:recordKey;
+
+next:
+SELECT * FROM ViewingDeletedResolutionQueue ORDER BY recordKey LIMIT 1;
+
+finish:
+DELETE FROM ViewingDeletedResolutionQueue WHERE recordKey=:recordKey;
+
+countQueued:
+SELECT count(*) FROM ViewingDeletedResolutionQueue;

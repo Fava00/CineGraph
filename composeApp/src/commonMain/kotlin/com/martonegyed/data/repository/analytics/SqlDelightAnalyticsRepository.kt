@@ -15,6 +15,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.Query
+import app.cash.sqldelight.coroutines.asFlow
+import app.cash.sqldelight.coroutines.mapToList
+import com.martonegyed.domain.repository.ViewingHistoryEntry
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.Flow
@@ -34,20 +37,29 @@ class SqlDelightAnalyticsRepository(
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val nowMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() }
 ) : AnalyticsRepository {
-    private data class CachedSnapshot(val snapshot: AnalyticsSnapshot, val timestamp: Long, val revision: Long, val changeVersion: Long)
+    private data class CachedSnapshot(
+        val snapshot: AnalyticsSnapshot,
+        val timestamp: Long,
+        val revision: Long,
+        val changeVersion: Long
+    )
+
     private val cache = MutableStateFlow<CachedSnapshot?>(null)
     private val revision = MutableStateFlow(0L)
     private val mutex = Mutex()
-    private data class CachedCalendar(val movies: List<Movie>, val timestamp: Long, val revision: Long, val changeVersion: Long)
+
+    private data class CachedCalendar(
+        val movies: List<Movie>,
+        val timestamp: Long,
+        val revision: Long,
+        val changeVersion: Long
+    )
+
     private val calendarCache = MutableStateFlow<CachedCalendar?>(null)
     private val calendarMutex = Mutex()
     private var snapshotVersion = 0L
     private val changeQuery = database.movieEntityQueries.analyticsChangeSignal()
-    private val changeListener = object : Query.Listener {
-        override fun queryResultsChanged() {
-            revision.update { it + 1 }
-        }
-    }
+    private val changeListener = Query.Listener { revision.update { it + 1 } }
 
     init {
         changeQuery.addListener(changeListener)
@@ -71,14 +83,16 @@ class SqlDelightAnalyticsRepository(
         val loaded = withContext(dispatcher) {
             database.transactionWithResult {
                 val changeVersion = database.analyticsChangesQueries.getVersion().executeAsOne()
-                val ids = changedMovieIds(previous?.changeVersion, previous?.timestamp, changeVersion, forceRefresh,
-                    ((previous?.snapshot?.movies?.size ?: 0) / 2).coerceIn(1, 2500))
+                val ids = changedMovieIds(
+                    previous?.changeVersion, previous?.timestamp, changeVersion, forceRefresh,
+                    ((previous?.snapshot?.movies?.size ?: 0) / 2).coerceIn(1, 2500)
+                )
                 val snapshot = if (ids == null) loadSnapshot() else refreshSnapshot(previous!!.snapshot, ids)
                 Triple(snapshot, changeVersion, if (ids == null) Any() else previous!!.snapshot.cacheScope ?: Any())
             }
         }
         val snapshot = if (!forceRefresh && previous != null && loaded.first == previous.snapshot) previous.snapshot
-            else loaded.first.copy(version = ++snapshotVersion).withCacheScope(loaded.third)
+        else loaded.first.copy(version = ++snapshotVersion).withCacheScope(loaded.third)
         cache.value = CachedSnapshot(snapshot, nowMillis(), currentRevision, loaded.second)
         snapshot
     }
@@ -97,6 +111,18 @@ class SqlDelightAnalyticsRepository(
         .map { getSnapshot() }
         .distinctUntilChanged { previous, next -> previous === next }
 
+    override fun observeViewingHistory(): Flow<List<ViewingHistoryEntry>> = database.viewingHistoryQueries
+        .viewingHistory { viewingId, id, name, year, posterPath, tmdbId, letterboxdUri, imdbId, viewedOn, rating, isRewatch ->
+            ViewingHistoryEntry(
+                viewingId, Movie(
+                    id = id.toInt(), name = name, year = year.toInt(), posterPath = posterPath,
+                    tmdbId = tmdbId?.toIntOrNull(), letterboxdUri = letterboxdUri, imdbId = imdbId,
+                    watchedDate = viewedOn, rating = rating, isRewatch = isRewatch != 0L
+                )
+            )
+        }
+        .asFlow().mapToList(dispatcher).distinctUntilChanged()
+
     override fun observeCalendarViewings(): Flow<List<Movie>> = observedRevisions { cachedCalendar() != null }
         .map {
             calendarMutex.withLock {
@@ -106,7 +132,8 @@ class SqlDelightAnalyticsRepository(
                     val loaded = withContext(dispatcher) {
                         database.transactionWithResult {
                             val changeVersion = database.analyticsChangesQueries.getVersion().executeAsOne()
-                            val ids = changedMovieIds(previous?.changeVersion, previous?.timestamp, changeVersion, false)
+                            val ids =
+                                changedMovieIds(previous?.changeVersion, previous?.timestamp, changeVersion, false)
                             val movies = if (ids == null) loadCalendar(null) else {
                                 val affected = ids.toHashSet()
                                 previous!!.movies.filter { it.id.toLong() !in affected } + loadCalendar(ids)
@@ -135,22 +162,32 @@ class SqlDelightAnalyticsRepository(
         if (it.revision == revision.value && nowMillis() - it.timestamp in 0..300_000L) it.movies else null
     }
 
-    private fun changedMovieIds(previousVersion: Long?, timestamp: Long?, version: Long, force: Boolean, limit: Int = 500): List<Long>? {
+    private fun changedMovieIds(
+        previousVersion: Long?,
+        timestamp: Long?,
+        version: Long,
+        force: Boolean,
+        limit: Int = 500
+    ): List<Long>? {
         if (force || previousVersion == null || timestamp == null || version < previousVersion ||
-            nowMillis() - timestamp !in 0..300_000L) return null
-        val ids = database.analyticsChangesQueries.getChangedMovies(previousVersion, limit.toLong() + 1).executeAsList().map { it.movieId }
+            nowMillis() - timestamp !in 0..300_000L
+        ) return null
+        val ids = database.analyticsChangesQueries.getChangedMovies(previousVersion, limit.toLong() + 1).executeAsList()
+            .map { it.movieId }
         return ids.takeIf { it.size <= limit && it.all { id -> id != null } }?.filterNotNull()
     }
 
     private fun loadCalendar(ids: List<Long>?): List<Movie> {
         if (ids != null && ids.isEmpty()) return emptyList()
         val rows = if (ids == null) database.movieEntityQueries.getCalendarViewings().executeAsList()
-            else database.movieEntityQueries.getCalendarViewingsForIds(ids, ::GetCalendarViewings).executeAsList()
+        else database.movieEntityQueries.getCalendarViewingsForIds(ids, ::GetCalendarViewings).executeAsList()
         return rows.distinctBy { it.id to it.watchedDate }.map { row ->
-            Movie(id = row.id.toInt(), name = row.name, year = row.year.toInt(),
+            Movie(
+                id = row.id.toInt(), name = row.name, year = row.year.toInt(),
                 posterPath = row.posterPath, tmdbId = row.tmdbId?.toIntOrNull(),
                 letterboxdUri = row.letterboxdUri, imdbId = row.imdbId,
-                rating = row.rating, watchedDate = row.watchedDate)
+                rating = row.rating, watchedDate = row.watchedDate
+            )
         }
     }
 
@@ -159,13 +196,15 @@ class SqlDelightAnalyticsRepository(
         val affected = ids.toHashSet()
         val replacement = loadSnapshot(ids)
         val movies = (previous.movies.filter { it.id.toLong() !in affected } + replacement.movies).sortedBy { it.id }
-        val viewingsByMovie = (previous.viewings.filter { it.id.toLong() !in affected } + replacement.viewings).groupBy { it.id }
+        val viewingsByMovie =
+            (previous.viewings.filter { it.id.toLong() !in affected } + replacement.viewings).groupBy { it.id }
         return snapshotOf(movies, movies.flatMap { viewingsByMovie[it.id].orEmpty() }).copy(version = previous.version)
     }
 
     private fun loadSnapshot(ids: List<Long>? = null): AnalyticsSnapshot {
-        val rows = if (ids == null) database.movieEntityQueries.getAnalyticsMovies().executeAsList()
-            else ids.chunked(500).flatMap { database.movieEntityQueries.getAnalyticsMoviesForIds(it, ::GetAnalyticsMovies).executeAsList() }
+        val rows =
+            ids?.chunked(500)?.flatMap { database.movieEntityQueries.getAnalyticsMoviesForIds(it, ::GetAnalyticsMovies).executeAsList() }
+                ?: database.movieEntityQueries.getAnalyticsMovies().executeAsList()
         if (rows.isEmpty()) return AnalyticsSnapshot()
         val peopleByMovieId = loadPeople(ids)
         val movies = rows.sortedBy { it.id }.map { row ->
@@ -184,8 +223,10 @@ class SqlDelightAnalyticsRepository(
             )
         }
 
-        val logRows = if (ids == null) database.movieEntityQueries.getAnalyticsViewingLogs().executeAsList()
-            else ids.chunked(500).flatMap { database.movieEntityQueries.getAnalyticsViewingLogsForIds(it, ::GetAnalyticsViewingLogs).executeAsList() }
+        val logRows = ids?.chunked(500)?.flatMap {
+            database.movieEntityQueries.getAnalyticsViewingLogsForIds(it, ::GetAnalyticsViewingLogs).executeAsList()
+        }
+            ?: database.movieEntityQueries.getAnalyticsViewingLogs().executeAsList()
         val logsByMovie = logRows.groupBy { it.movieId }
         val viewings = movies.flatMap { movie ->
             val logs = logsByMovie[movie.id.toLong()].orEmpty().distinctBy { it.watchedDate ?: it.stableId }

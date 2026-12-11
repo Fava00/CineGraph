@@ -1,5 +1,8 @@
 package com.martonegyed.domain.model
 
+import kotlinx.serialization.Serializable
+
+@Serializable
 enum class CsvImportType(val label: String, val marksWatched: Boolean = false) {
     DIARY("Diary", true), REVIEWS("Reviews", true), WATCHED("Watched", true),
     RATINGS("Ratings", true), WATCHLIST("Watchlist"), LISTS("Lists");
@@ -10,6 +13,7 @@ enum class CsvImportType(val label: String, val marksWatched: Boolean = false) {
     }
 }
 
+@Serializable
 data class StagedLog(
     val source: CsvImportType,
     val watchedDate: String? = null,
@@ -20,6 +24,7 @@ data class StagedLog(
     val isRewatch: Boolean = false
 )
 
+@Serializable
 data class StagedMovie(
     val name: String,
     val year: Int = 0,

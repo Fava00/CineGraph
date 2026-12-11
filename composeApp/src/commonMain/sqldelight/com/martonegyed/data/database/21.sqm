@@ -1,0 +1,21 @@
+CREATE TABLE RatingOnlySyncRecord (
+    logStableId TEXT NOT NULL PRIMARY KEY,
+    movieStableId TEXT NOT NULL,
+    operationId TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+    payload TEXT,
+    state TEXT NOT NULL DEFAULT 'queued',
+    issue TEXT
+);
+CREATE TABLE RatingOnlySyncControl (
+    id INTEGER NOT NULL PRIMARY KEY CHECK(id=1),
+    seeded INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO RatingOnlySyncControl(id) VALUES(1);
+CREATE TRIGGER rating_only_sync_insert AFTER INSERT ON MovieLogEntity
+WHEN new.watchedDate IS NULL AND upper(new.sourceType) IN ('RATINGS','MANUAL_RATING')
+AND EXISTS(SELECT 1 FROM ViewingSyncControl WHERE enabled=1)
+AND EXISTS(SELECT 1 FROM WatchlistSyncControl WHERE suppressed=0)
+BEGIN
+    INSERT OR IGNORE INTO RatingOnlySyncRecord(logStableId,movieStableId)
+    SELECT new.stableId,m.stableId FROM MovieEntity m WHERE m.id=new.movieId;
+END;

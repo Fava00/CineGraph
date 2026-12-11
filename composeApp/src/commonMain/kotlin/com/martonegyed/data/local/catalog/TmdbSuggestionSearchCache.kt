@@ -2,7 +2,6 @@ package com.martonegyed.data.local.catalog
 
 import com.martonegyed.data.database.CineGraphDatabase
 import com.martonegyed.data.remote.TmdbMovie
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime

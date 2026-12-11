@@ -5,8 +5,7 @@ import com.martonegyed.domain.model.MoviePickerSearchSource
 import com.martonegyed.domain.model.MoviePickerWatchIntent
 import com.martonegyed.domain.model.MoviePickerRequest
 import com.martonegyed.domain.model.MovieGenre
-import cafe.adriel.voyager.core.model.ScreenModel
-import cafe.adriel.voyager.core.model.screenModelScope
+import com.martonegyed.presentation.account.LibraryScreenModel
 import com.martonegyed.core.AppLogger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -65,7 +64,8 @@ data class MoviePickerUiState(
 
 class MoviePickerScreenModel(
     private val repository: DiscoveryRepository,
-) : ScreenModel {
+    parentJob: kotlinx.coroutines.Job? = null
+) : LibraryScreenModel(parentJob) {
 
     private val _uiState = MutableStateFlow(
         MoviePickerUiState(

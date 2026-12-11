@@ -203,6 +203,9 @@ insertMoviePerson:
 INSERT INTO MoviePersonEntity(movieId, name, job, character, profilePath)
 VALUES (?, ?, ?, ?, ?);
 
+notifyRestoredMoviePersons:
+UPDATE MoviePersonEntity SET name = name WHERE 0;
+
 deletePersonsForMovie:
 DELETE FROM MoviePersonEntity
 WHERE movieId = ?;
@@ -220,6 +223,10 @@ WHERE movieId IN ?;
 -- =============================================================================
 -- Queries: Movie Log
 -- =============================================================================
+
+insertRecoveryViewing:
+INSERT INTO MovieLogEntity(movieId, watchedDate, loggedDate, rating, review, isRewatch, sourceType, ratedDate, createdAt)
+VALUES (:movieId, :watchedDate, :loggedDate, :rating, :review, :isRewatch, :sourceType, :ratedDate, :createdAt);
 
 insertMovieLog:
 INSERT INTO MovieLogEntity(movieId, watchedDate, loggedDate, rating, review, isRewatch, sourceType, ratedDate, createdAt)
@@ -254,6 +261,15 @@ SELECT *
 FROM MovieLogEntity
 WHERE movieId = :movieId
 ORDER BY watchedDate IS NULL ASC, watchedDate ASC, stableId ASC;
+
+getMoviePersonalState:
+SELECT m.id, COALESCE(l.inWatchlist, 0) AS inWatchlist, l.addedDate,
+    (SELECT rating FROM CurrentMovieRating WHERE movieId = m.id) AS rating,
+    (SELECT MAX(watchedDate) FROM MovieLogEntity WHERE movieId = m.id) AS watchedDate,
+    COALESCE((SELECT isRewatch FROM MovieLogEntity WHERE movieId = m.id AND watchedDate IS NOT NULL ORDER BY watchedDate DESC, stableId DESC LIMIT 1), 0) AS isRewatch
+FROM MovieEntity m
+LEFT JOIN LibraryMovieEntity l ON l.movieId = m.id
+WHERE m.id = :movieId;
 
 deleteImportedLog:
 DELETE FROM MovieLogEntity WHERE id = :id;
@@ -422,20 +438,25 @@ SELECT *
 FROM DiscoveryIgnoredEntity
 ORDER BY createdAt DESC;
 
-getMovieByUniqueData:
-SELECT m.id, COALESCE(l.isWatched, 0) AS isWatched,
-    COALESCE(l.inWatchlist, 0) AS inWatchlist, l.addedDate
+findCsvFilmCandidates:
+SELECT m.id, m.stableId, m.name, m.year, m.letterboxdUri, m.imdbId, m.tmdbId, m.posterPath,
+    COALESCE(l.isWatched, 0) AS isWatched, COALESCE(l.inWatchlist, 0) AS inWatchlist, l.addedDate
 FROM MovieEntity m
 LEFT JOIN LibraryMovieEntity l ON l.movieId = m.id
-WHERE m.id = (
-    SELECT MIN(id) FROM (
-        SELECT id FROM MovieEntity WHERE letterboxdUri IS NOT NULL AND letterboxdUri = :uri
-        UNION ALL
-        SELECT id FROM MovieEntity WHERE imdbId IS NOT NULL AND imdbId = :imdb
-        UNION ALL
-        SELECT id FROM MovieEntity WHERE name = :name AND year = :year
-    )
-);
+WHERE m.id IN (
+    SELECT id FROM MovieEntity WHERE letterboxdUri IS NOT NULL AND letterboxdUri = :uri
+    UNION
+    SELECT id FROM MovieEntity WHERE imdbId IS NOT NULL AND imdbId = :imdb
+    UNION
+    SELECT id FROM MovieEntity WHERE name = :name AND year = :year
+)
+ORDER BY m.id;
+
+fillMissingCsvFilmIds:
+UPDATE MovieEntity SET letterboxdUri=COALESCE(NULLIF(trim(letterboxdUri), ''), :uri),
+    imdbId=COALESCE(NULLIF(trim(imdbId), ''), :imdb)
+WHERE id=:id AND ((:uri IS NOT NULL AND NULLIF(trim(letterboxdUri), '') IS NULL)
+    OR (:imdb IS NOT NULL AND NULLIF(trim(imdbId), '') IS NULL));
 
 getMovieIdByTmdbId:
 SELECT id
@@ -445,6 +466,9 @@ LIMIT 1;
 
 getMovieIdByImdbId:
 SELECT id FROM MovieEntity WHERE imdbId = :imdbId LIMIT 1;
+
+getMovieCardMetadataByTmdbId:
+SELECT posterPath, runtimeMinutes FROM MovieEntity WHERE tmdbId = :tmdbId LIMIT 1;
 
 markMovieCached:
 UPDATE MovieEntity
@@ -779,7 +803,13 @@ SELECT
     m.tmdbVoteAverage,
     (SELECT rating FROM CurrentMovieRating WHERE movieId = m.id) AS userRating,
     (SELECT MAX(watchedDate) FROM MovieLogEntity WHERE movieId = m.id) AS watchedDate,
-    CAST(NULL AS TEXT) AS watchlistDate
+    CAST(NULL AS TEXT) AS watchlistDate,
+    m.isWatched,
+    m.inWatchlist,
+    m.runtimeMinutes,
+    m.genres,
+    m.productionCountries,
+    m.originalLanguage
 FROM MovieWithLibraryState m
 WHERE m.isWatched = 1;
 
@@ -795,7 +825,13 @@ SELECT
     m.tmdbVoteAverage,
     (SELECT rating FROM CurrentMovieRating WHERE movieId = m.id) AS userRating,
     (SELECT MAX(watchedDate) FROM MovieLogEntity WHERE movieId = m.id) AS watchedDate,
-    m.addedDate AS watchlistDate
+    m.addedDate AS watchlistDate,
+    m.isWatched,
+    m.inWatchlist,
+    m.runtimeMinutes,
+    m.genres,
+    m.productionCountries,
+    m.originalLanguage
 FROM MovieWithLibraryState m
 WHERE m.inWatchlist = 1;
 
@@ -811,7 +847,13 @@ SELECT
     m.tmdbVoteAverage,
     (SELECT rating FROM CurrentMovieRating WHERE movieId = m.id) AS userRating,
     (SELECT MAX(watchedDate) FROM MovieLogEntity WHERE movieId = m.id) AS watchedDate,
-    m.addedDate AS watchlistDate
+    m.addedDate AS watchlistDate,
+    m.isWatched,
+    m.inWatchlist,
+    m.runtimeMinutes,
+    m.genres,
+    m.productionCountries,
+    m.originalLanguage
 FROM MovieWithLibraryState m
 WHERE m.isCached = 1;
 
@@ -827,7 +869,13 @@ SELECT
     m.tmdbVoteAverage,
     (SELECT rating FROM CurrentMovieRating WHERE movieId = m.id) AS userRating,
     (SELECT MAX(watchedDate) FROM MovieLogEntity WHERE movieId = m.id) AS watchedDate,
-    m.addedDate AS watchlistDate
+    m.addedDate AS watchlistDate,
+    m.isWatched,
+    m.inWatchlist,
+    m.runtimeMinutes,
+    m.genres,
+    m.productionCountries,
+    m.originalLanguage
 FROM MovieWithLibraryState m
 JOIN MoviePersonEntity p ON p.movieId = m.id
 WHERE
@@ -863,7 +911,13 @@ SELECT
     m.tmdbVoteAverage,
     (SELECT rating FROM CurrentMovieRating WHERE movieId = m.id) AS userRating,
     (SELECT MAX(watchedDate) FROM MovieLogEntity WHERE movieId = m.id) AS watchedDate,
-    m.addedDate AS watchlistDate
+    m.addedDate AS watchlistDate,
+    m.isWatched,
+    m.inWatchlist,
+    m.runtimeMinutes,
+    m.genres,
+    m.productionCountries,
+    m.originalLanguage
 FROM MovieWithLibraryState m
 WHERE
     (
@@ -901,7 +955,13 @@ SELECT DISTINCT
     m.tmdbVoteAverage,
     (SELECT rating FROM CurrentMovieRating WHERE movieId = m.id) AS userRating,
     (SELECT MAX(watchedDate) FROM MovieLogEntity WHERE movieId = m.id) AS watchedDate,
-    m.addedDate AS watchlistDate
+    m.addedDate AS watchlistDate,
+    m.isWatched,
+    m.inWatchlist,
+    m.runtimeMinutes,
+    m.genres,
+    m.productionCountries,
+    m.originalLanguage
 FROM MovieWithLibraryState m
 JOIN MoviePersonEntity p1 ON p1.movieId = m.id
 JOIN MoviePersonEntity p2 ON p2.movieId = m.id
@@ -1072,6 +1132,31 @@ restoreMovieLog:
 INSERT INTO MovieLogEntity (id, movieId, watchedDate, loggedDate, rating, review, isRewatch, sourceType)
 VALUES (:id, :movieId, :watchedDate, :loggedDate, :rating, :review, :isRewatch, :sourceType);
 
+restoreGuestMovie {
+INSERT INTO MovieEntity (id, stableId, name, year, letterboxdUri, imdbId, isCached, posterPath, backdropPath, overview, runtimeMinutes, tmdbId, tagline, originalTitle, originalLanguage, budget, revenue, genres, hungarianTitle, tmdbPopularity, tmdbVoteAverage, tmdbVoteCount, collectionName, trailerKey, mpaaRating, studios, productionCountries, spokenLanguages, similarMovies, tmdbReviews)
+VALUES (:id, :stableId, :name, :year, :letterboxdUri, :imdbId, :isCached, :posterPath, :backdropPath, :overview, :runtimeMinutes, :tmdbId, :tagline, :originalTitle, :originalLanguage, :budget, :revenue, :genres, :hungarianTitle, :tmdbPopularity, :tmdbVoteAverage, :tmdbVoteCount, :collectionName, :trailerKey, :mpaaRating, :studios, :productionCountries, :spokenLanguages, :similarMovies, :tmdbReviews);
+INSERT INTO LibraryMovieEntity (movieId, stableId, isWatched, inWatchlist, addedDate)
+SELECT :id, :libraryStableId, :isWatched, :inWatchlist, :addedDate WHERE :libraryStableId IS NOT NULL;
+}
+
+restoreGuestLog:
+INSERT INTO MovieLogEntity (id, stableId, movieId, watchedDate, loggedDate, ratedDate, rating, review, isRewatch, sourceType, createdAt)
+VALUES (:id, :stableId, :movieId, :watchedDate, :loggedDate, :ratedDate, :rating, :review, :isRewatch, :sourceType, :createdAt);
+
+copyGuestLog:
+INSERT INTO MovieLogEntity (id, movieId, watchedDate, loggedDate, ratedDate, rating, review, isRewatch, sourceType, createdAt)
+VALUES (:id, :movieId, :watchedDate, :loggedDate, :ratedDate, :rating, :review, :isRewatch, :sourceType, :createdAt);
+
+createGuestSeparateMovie {
+INSERT INTO MovieEntity (id, name, year, tmdbId, imdbId, posterPath, overview, runtimeMinutes, isCached)
+VALUES (:id, :name, :year, :tmdbId, :imdbId, :posterPath, :overview, :runtimeMinutes, 1);
+INSERT INTO LibraryMovieEntity (movieId, isWatched, inWatchlist, addedDate)
+SELECT :id, :isWatched, :inWatchlist, :addedDate WHERE :hasLibrary = 1;
+}
+
+guestLogById:
+SELECT * FROM MovieLogEntity WHERE id = :id;
+
 restoreCustomList:
 INSERT INTO CustomList (id, name)
 VALUES (:id, :name);
@@ -1111,16 +1196,28 @@ UPDATE MovieLogEntity SET ratedDate = :ratedDate, createdAt = :createdAt WHERE i
 getCurrentRatings:
 SELECT * FROM CurrentMovieRating;
 
+syncLocalMovieActivity:
+SELECT id FROM MovieEntity LIMIT 1;
+
+syncLocalLogActivity:
+SELECT id FROM MovieLogEntity LIMIT 1;
+
+syncLocalLibraryActivity:
+SELECT movieId FROM LibraryMovieEntity LIMIT 1;
+
 -- Cache metadata for remote detail cards without creating personal library membership.
 insertCachedMovieIdentity:
 INSERT INTO MovieEntity(name, year, tmdbId, isCached) VALUES (:name, :year, :tmdbId, 1);
 
 searchMyLibrary:
 SELECT m.id, m.name, m.year, m.tmdbId, m.posterPath, m.overview,
-       l.isWatched, l.inWatchlist
+       COALESCE(l.isWatched, 0) AS isWatched, COALESCE(l.inWatchlist, 0) AS inWatchlist
 FROM MovieEntity m
-JOIN LibraryMovieEntity l ON l.movieId = m.id
+LEFT JOIN LibraryMovieEntity l ON l.movieId = m.id
 WHERE instr(lower(m.name), lower(:query)) > 0
+AND (COALESCE(l.isWatched, 0) = 1 OR COALESCE(l.inWatchlist, 0) = 1
+     OR EXISTS (SELECT 1 FROM MovieLogEntity log WHERE log.movieId = m.id)
+     OR EXISTS (SELECT 1 FROM ListEntry entry WHERE entry.movieId = m.id))
 ORDER BY m.name COLLATE NOCASE, m.year
 LIMIT 100;
 
@@ -1128,7 +1225,10 @@ searchLinkedTmdbMovie:
 SELECT m.id, m.name, m.year, m.tmdbId, m.posterPath, m.overview,
        COALESCE(l.isWatched, 0) AS isWatched,
        COALESCE(l.inWatchlist, 0) AS inWatchlist,
-       CASE WHEN l.movieId IS NULL THEN 0 ELSE 1 END AS isInLibrary
+       CASE WHEN COALESCE(l.isWatched, 0) = 1 OR COALESCE(l.inWatchlist, 0) = 1
+            OR EXISTS (SELECT 1 FROM MovieLogEntity log WHERE log.movieId = m.id)
+            OR EXISTS (SELECT 1 FROM ListEntry entry WHERE entry.movieId = m.id)
+            THEN 1 ELSE 0 END AS isInLibrary
 FROM MovieEntity m
 LEFT JOIN LibraryMovieEntity l ON l.movieId = m.id
 WHERE m.tmdbId = :tmdbId

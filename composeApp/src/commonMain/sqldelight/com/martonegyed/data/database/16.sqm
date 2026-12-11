@@ -1,0 +1,5 @@
+CREATE TABLE ViewingRemoteBaseline (
+    logStableId TEXT NOT NULL PRIMARY KEY,
+    version INTEGER NOT NULL CHECK(version > 0),
+    snapshot TEXT NOT NULL
+);

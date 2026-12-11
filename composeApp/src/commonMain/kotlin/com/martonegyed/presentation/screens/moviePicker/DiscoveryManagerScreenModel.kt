@@ -2,15 +2,15 @@ package com.martonegyed.presentation.screens.moviePicker
 
 import com.martonegyed.domain.repository.DiscoveryManagerRepository
 import com.martonegyed.domain.model.DiscoveryMovie
-import cafe.adriel.voyager.core.model.ScreenModel
-import cafe.adriel.voyager.core.model.screenModelScope
+import com.martonegyed.presentation.account.LibraryScreenModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 class DiscoveryManagerScreenModel(
-    private val repository: DiscoveryManagerRepository
-) : ScreenModel {
+    private val repository: DiscoveryManagerRepository,
+    parentJob: kotlinx.coroutines.Job? = null
+) : LibraryScreenModel(parentJob) {
 
     private val _uiState = MutableStateFlow(DiscoveryManagerUiState())
     val uiState: StateFlow<DiscoveryManagerUiState> = _uiState

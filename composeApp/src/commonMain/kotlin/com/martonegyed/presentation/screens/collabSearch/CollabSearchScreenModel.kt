@@ -5,12 +5,10 @@ import com.martonegyed.domain.model.PersonRole
 import com.martonegyed.domain.model.MovieGenre
 import com.martonegyed.domain.model.CrossoverMovie
 import com.martonegyed.domain.model.CrossoverRequest
-import cafe.adriel.voyager.core.model.ScreenModel
-import cafe.adriel.voyager.core.model.screenModelScope
+import com.martonegyed.presentation.account.LibraryScreenModel
 import com.martonegyed.core.AppLogger
 import com.martonegyed.domain.model.PersonSuggestion
 import com.martonegyed.domain.model.SelectedPerson
-import com.martonegyed.domain.model.SuggestionSource
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,8 +42,9 @@ data class CollabSearchUiState(
 }
 
 class CollabSearchScreenModel(
-    private val repository: CrossoverRepository
-) : ScreenModel {
+    private val repository: CrossoverRepository,
+    parentJob: kotlinx.coroutines.Job? = null
+) : LibraryScreenModel(parentJob) {
     private val _uiState = MutableStateFlow(CollabSearchUiState())
     val uiState = _uiState.asStateFlow()
 

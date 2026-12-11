@@ -1,0 +1,25 @@
+CREATE TABLE ViewingPersonalSeedControl (
+    id INTEGER NOT NULL PRIMARY KEY CHECK(id=1),
+    completed INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO ViewingPersonalSeedControl(id) VALUES(1);
+
+control:
+SELECT * FROM ViewingPersonalSeedControl WHERE id=1;
+
+finish:
+UPDATE ViewingPersonalSeedControl SET completed=1 WHERE id=1;
+
+candidates:
+SELECT g.stableId FROM MovieLogEntity g JOIN ViewingRemoteBaseline b ON b.logStableId=g.stableId;
+
+enqueue:
+INSERT OR IGNORE INTO ViewingMutationDirty(logStableId,movieStableId,deleted,watchedDate,loggedDate,ratedDate,rating,review,createdAt,isRewatch,sourceType)
+SELECT g.stableId,m.stableId,0,g.watchedDate,g.loggedDate,g.ratedDate,g.rating,g.review,g.createdAt,g.isRewatch,g.sourceType
+FROM MovieLogEntity g JOIN MovieEntity m ON m.id=g.movieId
+WHERE g.stableId=:stableId
+AND NOT EXISTS(SELECT 1 FROM ViewingIncomingReview r WHERE r.recordKey='log:'||g.stableId)
+AND NOT EXISTS(SELECT 1 FROM ViewingMutationPending p WHERE p.logStableId=g.stableId)
+AND NOT EXISTS(SELECT 1 FROM ViewingLogAlias a WHERE a.retiredId=g.stableId)
+AND NOT EXISTS(SELECT 1 FROM ViewingLocalDeletion d WHERE d.recordKey IN ('log:'||g.stableId,'movie:'||m.stableId))
+AND NOT EXISTS(SELECT 1 FROM ViewingSyncRecord s WHERE s.logStableId=g.stableId AND s.state IN ('queued','blocked'));

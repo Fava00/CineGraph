@@ -1,0 +1,80 @@
+CREATE TABLE ViewingMutationDirty (
+    sequence INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    logStableId TEXT NOT NULL UNIQUE,
+    movieStableId TEXT NOT NULL,
+    deleted INTEGER NOT NULL,
+    watchedDate TEXT,
+    loggedDate TEXT,
+    ratedDate TEXT,
+    rating REAL,
+    review TEXT,
+    createdAt TEXT,
+    isRewatch INTEGER NOT NULL,
+    sourceType TEXT NOT NULL
+);
+
+CREATE TRIGGER viewing_mutation_update AFTER UPDATE OF watchedDate,loggedDate,ratedDate,rating,review,createdAt,isRewatch,sourceType ON MovieLogEntity
+WHEN EXISTS(SELECT 1 FROM ViewingSyncControl WHERE enabled=1)
+AND EXISTS(SELECT 1 FROM WatchlistSyncControl WHERE suppressed=0)
+AND (old.watchedDate IS NOT new.watchedDate OR old.loggedDate IS NOT new.loggedDate
+OR old.ratedDate IS NOT new.ratedDate OR old.rating IS NOT new.rating OR old.review IS NOT new.review
+OR old.createdAt IS NOT new.createdAt OR old.isRewatch IS NOT new.isRewatch OR old.sourceType IS NOT new.sourceType)
+BEGIN
+    DELETE FROM ViewingMutationDirty WHERE logStableId=new.stableId;
+    INSERT INTO ViewingMutationDirty(logStableId,movieStableId,deleted,watchedDate,loggedDate,ratedDate,rating,review,createdAt,isRewatch,sourceType)
+    SELECT new.stableId,m.stableId,0,new.watchedDate,new.loggedDate,new.ratedDate,new.rating,new.review,new.createdAt,new.isRewatch,new.sourceType
+    FROM MovieEntity m WHERE m.id=new.movieId;
+END;
+
+CREATE TRIGGER viewing_mutation_delete BEFORE DELETE ON MovieLogEntity
+WHEN EXISTS(SELECT 1 FROM ViewingSyncControl WHERE enabled=1)
+AND EXISTS(SELECT 1 FROM WatchlistSyncControl WHERE suppressed=0)
+AND EXISTS(SELECT 1 FROM MovieEntity WHERE id=old.movieId)
+BEGIN
+    DELETE FROM ViewingMutationDirty WHERE logStableId=old.stableId;
+    INSERT INTO ViewingMutationDirty(logStableId,movieStableId,deleted,watchedDate,loggedDate,ratedDate,rating,review,createdAt,isRewatch,sourceType)
+    SELECT old.stableId,m.stableId,1,NULL,NULL,NULL,NULL,NULL,NULL,old.isRewatch,old.sourceType
+    FROM MovieEntity m WHERE m.id=old.movieId;
+END;
+
+CREATE TRIGGER viewing_mutation_movie_delete BEFORE DELETE ON MovieEntity
+WHEN EXISTS(SELECT 1 FROM ViewingSyncControl WHERE enabled=1)
+AND EXISTS(SELECT 1 FROM WatchlistSyncControl WHERE suppressed=0)
+BEGIN
+    DELETE FROM ViewingMutationDirty WHERE logStableId IN (SELECT stableId FROM MovieLogEntity WHERE movieId=old.id);
+    INSERT INTO ViewingMutationDirty(logStableId,movieStableId,deleted,isRewatch,sourceType)
+    SELECT stableId,old.stableId,1,isRewatch,sourceType FROM MovieLogEntity WHERE movieId=old.id;
+END;
+
+dirty:
+SELECT * FROM ViewingMutationDirty ORDER BY sequence;
+
+dirtyOne:
+SELECT * FROM ViewingMutationDirty WHERE logStableId=:logStableId;
+
+replaceBackupDirty:
+INSERT OR REPLACE INTO ViewingMutationDirty(logStableId,movieStableId,deleted,watchedDate,loggedDate,ratedDate,rating,review,createdAt,isRewatch,sourceType)
+SELECT g.stableId,m.stableId,0,g.watchedDate,g.loggedDate,g.ratedDate,g.rating,g.review,g.createdAt,g.isRewatch,g.sourceType
+FROM MovieLogEntity g JOIN MovieEntity m ON m.id=g.movieId WHERE g.stableId=:stableId;
+
+applyRemoteUpdate:
+UPDATE MovieLogEntity SET watchedDate=:watchedDate,loggedDate=:loggedDate,ratedDate=:ratedDate,
+rating=:rating,review=:review,createdAt=:createdAt,isRewatch=:isRewatch,sourceType=:sourceType WHERE stableId=:stableId;
+
+acknowledge:
+DELETE FROM ViewingMutationDirty WHERE logStableId=:logStableId AND sequence=:sequence;
+
+unsentImportRating:
+SELECT count(*) FROM RatingOnlySyncRecord
+WHERE logStableId=:logStableId AND state='queued' AND payload IS NULL
+AND NOT EXISTS(SELECT 1 FROM ViewingSyncRecord v WHERE v.logStableId=:logStableId)
+AND NOT EXISTS(SELECT 1 FROM ViewingRemoteBaseline b WHERE b.logStableId=:logStableId)
+AND NOT EXISTS(SELECT 1 FROM ViewingMutationPending p WHERE p.logStableId=:logStableId)
+AND NOT EXISTS(SELECT 1 FROM ViewingIncomingReview r WHERE r.recordKey='log:'||:logStableId)
+AND NOT EXISTS(SELECT 1 FROM ViewingLogAlias a WHERE a.retiredId=:logStableId);
+
+discardUnsentImportWork {
+    DELETE FROM ViewingMutationDirty WHERE logStableId=:logStableId;
+    DELETE FROM ViewingSyncRecord WHERE logStableId=:logStableId AND state='queued' AND payload IS NULL;
+    DELETE FROM RatingOnlySyncRecord WHERE logStableId=:logStableId AND state='queued' AND payload IS NULL;
+}

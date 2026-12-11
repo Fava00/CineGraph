@@ -1,0 +1,62 @@
+CREATE TABLE ViewingMutationPending (
+    logStableId TEXT NOT NULL PRIMARY KEY,
+    sequence INTEGER NOT NULL,
+    operationId TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+    payload TEXT,
+    issue TEXT
+);
+
+candidate:
+SELECT d.* FROM ViewingMutationDirty d JOIN ViewingRemoteBaseline b ON b.logStableId=d.logStableId
+WHERE NOT EXISTS(SELECT 1 FROM ViewingMutationPending p WHERE p.logStableId=d.logStableId)
+AND NOT EXISTS(SELECT 1 FROM ViewingIncomingReview r WHERE r.recordKey='log:'||d.logStableId)
+AND NOT EXISTS(SELECT 1 FROM ViewingLogAlias a WHERE a.retiredId=d.logStableId)
+AND NOT EXISTS(SELECT 1 FROM ViewingSyncRecord s WHERE s.logStableId=d.logStableId AND s.state IN ('queued','blocked'))
+AND NOT EXISTS(SELECT 1 FROM RatingOnlySyncRecord r WHERE r.logStableId=d.logStableId AND r.state IN ('queued','blocked'))
+ORDER BY d.sequence LIMIT 1;
+
+stage:
+INSERT OR IGNORE INTO ViewingMutationPending(logStableId,sequence) VALUES(:logStableId,:sequence);
+
+pending:
+SELECT * FROM ViewingMutationPending WHERE logStableId=:logStableId;
+
+next:
+SELECT * FROM ViewingMutationPending WHERE issue IS NULL ORDER BY sequence LIMIT 1;
+
+freeze:
+UPDATE ViewingMutationPending SET payload=:payload WHERE logStableId=:logStableId AND payload IS NULL;
+
+finish:
+DELETE FROM ViewingMutationPending WHERE logStableId=:logStableId;
+
+block:
+UPDATE ViewingMutationPending SET issue=:issue WHERE logStableId=:logStableId;
+
+blocked:
+SELECT * FROM ViewingMutationPending WHERE issue IS NOT NULL ORDER BY sequence;
+
+countBlocked:
+SELECT count(*) FROM ViewingMutationPending WHERE issue IS NOT NULL;
+
+countDirty:
+SELECT count(*) FROM ViewingMutationDirty;
+
+withoutBaseline:
+SELECT d.* FROM ViewingMutationDirty d
+WHERE NOT EXISTS(SELECT 1 FROM ViewingRemoteBaseline b WHERE b.logStableId=d.logStableId)
+AND NOT EXISTS(SELECT 1 FROM ViewingIncomingReview r WHERE r.recordKey='log:'||d.logStableId)
+AND NOT EXISTS(SELECT 1 FROM ViewingMutationPending p WHERE p.logStableId=d.logStableId)
+AND NOT EXISTS(SELECT 1 FROM ViewingLogAlias a WHERE a.retiredId=d.logStableId)
+AND NOT EXISTS(SELECT 1 FROM ViewingSyncRecord s WHERE s.logStableId=d.logStableId AND s.state IN ('queued','blocked'))
+AND NOT EXISTS(SELECT 1 FROM RatingOnlySyncRecord r WHERE r.logStableId=d.logStableId AND r.state IN ('queued','blocked'))
+ORDER BY d.sequence;
+
+countWithoutBaseline:
+SELECT count(*) FROM ViewingMutationDirty d
+WHERE NOT EXISTS(SELECT 1 FROM ViewingRemoteBaseline b WHERE b.logStableId=d.logStableId)
+AND NOT EXISTS(SELECT 1 FROM ViewingIncomingReview r WHERE r.recordKey='log:'||d.logStableId)
+AND NOT EXISTS(SELECT 1 FROM ViewingMutationPending p WHERE p.logStableId=d.logStableId)
+AND NOT EXISTS(SELECT 1 FROM ViewingLogAlias a WHERE a.retiredId=d.logStableId)
+AND NOT EXISTS(SELECT 1 FROM ViewingSyncRecord s WHERE s.logStableId=d.logStableId AND s.state IN ('queued','blocked'))
+AND NOT EXISTS(SELECT 1 FROM RatingOnlySyncRecord r WHERE r.logStableId=d.logStableId AND r.state IN ('queued','blocked'));

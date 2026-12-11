@@ -11,6 +11,7 @@ import com.martonegyed.domain.repository.MovieCollectionRepository
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 class SqlDelightMovieCollectionRepository(
@@ -28,6 +29,15 @@ class SqlDelightMovieCollectionRepository(
     override fun observeCachedMovies(): Flow<List<MovieCollectionRow>> =
         database.movieEntityQueries.getCachedCollectionRows(::mapCollectionRow)
             .asFlow().mapToList(dispatcher)
+
+    override fun observeCustomList(listId: Long): Flow<List<MovieCollectionRow>> =
+        database.customListsQueries.collection(listId) { id, name, year, poster, tmdb, uri, imdb, average,
+                rating, watched, watchlist, isWatched, inWatchlist, runtime, genres, countries, language, note, added ->
+            mapCollectionRow(id, name, year, poster, tmdb, uri, imdb, average, rating, watched, watchlist,
+                isWatched, inWatchlist, runtime, genres, countries, language).copy(listNote = note, listAddedOn = added)
+        }.asFlow().mapToList(dispatcher).map { rows ->
+            rows.mapIndexed { index, row -> row.copy(listPosition = index + 1) }
+        }
 
     override suspend fun getMovies(listType: MovieListType): List<MovieCollectionRow> =
         withContext(dispatcher) {

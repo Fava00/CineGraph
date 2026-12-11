@@ -3,6 +3,7 @@ package com.martonegyed.presentation.components.yearinreview
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -33,10 +34,10 @@ fun MilestonesSection(
         modifier = Modifier.padding(bottom = 4.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        HorizontalRow(items = rows, key = { it.milestone }) { row ->
+        HorizontalRow(items = rows, key = { it.milestone }, contentPadding = PaddingValues(0.dp)) { row ->
             Box {
                 Column(
-                    modifier = Modifier.width(132.dp),
+                    modifier = Modifier.width(116.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {

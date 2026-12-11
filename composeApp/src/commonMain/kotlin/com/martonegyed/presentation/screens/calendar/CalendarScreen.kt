@@ -4,13 +4,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,57 +28,61 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import coil3.compose.AsyncImage
 import com.martonegyed.core.ui.adaptive.AdaptiveLayout
-import com.martonegyed.presentation.components.common.AppDrawer
+import com.martonegyed.domain.model.Movie
+import com.martonegyed.presentation.components.common.AppSectionTabs
+import com.martonegyed.presentation.components.common.AppBackButton
+import com.martonegyed.presentation.components.common.AppTopBar
 import com.martonegyed.presentation.screens.details.MovieDetailScreen
 import com.martonegyed.presentation.components.analytics.CalendarGridSkeleton
 import com.martonegyed.presentation.components.common.SkeletonCard
 import com.martonegyed.presentation.components.common.SkeletonLayout
-import kotlinx.coroutines.launch
 
-class CalendarScreen : Screen {
+class CalendarScreen(private val showHistoryList: Boolean = false) : Screen {
 
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
-        val drawerState = rememberDrawerState(DrawerValue.Closed)
-        val scope = rememberCoroutineScope()
         val screenModel = koinScreenModel<CalendarScreenModel>()
         val uiState by screenModel.state.collectAsState()
         val colors = MaterialTheme.colorScheme
+        var showCalendar by rememberSaveable { mutableStateOf(!showHistoryList) }
+        val viewState = rememberSaveableStateHolder()
 
 
-        ModalNavigationDrawer(
-            drawerState = drawerState,
-            drawerContent = {
-                AppDrawer(
-                    navigator = navigator,
-                    currentScreen = this@CalendarScreen,
-                    closeDrawer = { scope.launch { drawerState.close() } }
-                )
-            }
-        ) {
-            Scaffold(
-                containerColor = colors.background,
-                topBar = {
-                    TopAppBar(
+        Scaffold(
+            containerColor = colors.background,
+            topBar = {
+                Column {
+                    AppTopBar(
+                        showGlobalSearch = true,
                         title = {
                             Text(
-                                text = "Cinema Calendar",
+                                text = if (showCalendar) "Cinema Calendar" else "Viewing History",
                                 fontWeight = FontWeight.SemiBold
                             )
                         },
-                        navigationIcon = {
-                            IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                                Icon(Icons.Default.Menu, contentDescription = "Menu")
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = colors.surface
-                        )
+                        navigationIcon = { AppBackButton(navigator) }
                     )
+                    AppSectionTabs()
+                    if (showHistoryList) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(selected = !showCalendar, onClick = { showCalendar = false }, label = { Text("List") })
+                            FilterChip(selected = showCalendar, onClick = { showCalendar = true }, label = { Text("Calendar") })
+                        }
+                    }
                 }
-            ) { padding ->
+            }
+        ) { padding ->
+            if (!showCalendar) {
+                viewState.SaveableStateProvider("history-list") {
+                    ViewingHistoryList(screenModel, Modifier.fillMaxSize().padding(padding)) {
+                        navigator.push(MovieDetailScreen(it))
+                    }
+                }
+                return@Scaffold
+            }
+            viewState.SaveableStateProvider("calendar") {
                 AdaptiveLayout(
                     modifier = Modifier
                         .fillMaxSize()
@@ -198,6 +204,42 @@ class CalendarScreen : Screen {
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ViewingHistoryList(model: CalendarScreenModel, modifier: Modifier, onMovieClick: (Movie) -> Unit) {
+    val history by model.viewingHistory.collectAsState(initial = null)
+    Box(modifier, contentAlignment = Alignment.TopCenter) {
+        val groups = history
+        when {
+            groups == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+            groups.isEmpty() -> Text("No viewing logs yet", Modifier.padding(24.dp))
+            else -> LazyColumn(
+                modifier = Modifier.widthIn(max = 760.dp).fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                groups.forEach { (date, entries) ->
+                    item(key = "date-${date.orEmpty()}", contentType = "date") {
+                        Text(
+                            text = date?.let(model::formatLongDate) ?: "Unknown date",
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.padding(vertical = 6.dp)
+                        )
+                    }
+                    items(entries, key = { it.id }, contentType = { "viewing" }) { entry ->
+                        val movie = entry.movie
+                        CalendarMovieRow(
+                            movie = CalendarMovieItem(movie.id, movie.name, movie.year, movie.posterPath, movie.tmdbId,
+                                movie.letterboxdUri, movie.imdbId, movie.rating, movie.watchedDate, movie.isRewatch),
+                            compact = true,
+                            onClick = { onMovieClick(movie) }
+                        )
                     }
                 }
             }
@@ -546,7 +588,7 @@ private fun CalendarMovieRow(
                 )
 
                 Text(
-                    text = movie.year.toString(),
+                    text = if (movie.isRewatch) "${movie.year} · Rewatch" else movie.year.toString(),
                     color = colors.onSurfaceVariant,
                     fontSize = if (compact) 11.sp else 13.sp
                 )

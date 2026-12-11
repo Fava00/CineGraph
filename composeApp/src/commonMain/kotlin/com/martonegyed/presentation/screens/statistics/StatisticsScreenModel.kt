@@ -1,13 +1,13 @@
 package com.martonegyed.presentation.screens.statistics
 
-import cafe.adriel.voyager.core.model.ScreenModel
-import cafe.adriel.voyager.core.model.screenModelScope
+import com.martonegyed.presentation.account.LibraryScreenModel
 import com.martonegyed.domain.model.Movie
 import com.martonegyed.presentation.analytics.AnalyticsEntityAggregator
 import com.martonegyed.presentation.analytics.AnalyticsFilters
 import com.martonegyed.domain.repository.AnalyticsRepository
 import com.martonegyed.presentation.analytics.AnalyticsSharedModels
 import com.martonegyed.presentation.analytics.StatRange
+import com.martonegyed.presentation.screens.insights.InsightPeriod
 import com.martonegyed.presentation.components.common.CollectionEntityType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineDispatcher
@@ -61,7 +61,7 @@ data class StatisticsState(
     val rows: List<EntityRow> = emptyList()
 )
 
-object StatisticsCache {
+class StatisticsCache {
     var lastState: StatisticsState? = null
 }
 
@@ -85,8 +85,11 @@ private data class StatisticsRows(val period: StatisticsPeriod, val type: StatEn
 class StatisticsScreenModel(
     private val analyticsRepository: AnalyticsRepository,
     private val calculationDispatcher: CoroutineDispatcher = Dispatchers.Default,
-    private val resultCache: AnalyticsResultCache = AnalyticsResultCache()
-) : ScreenModel {
+    private val resultCache: AnalyticsResultCache = AnalyticsResultCache(),
+    private val screenCache: StatisticsCache = StatisticsCache(),
+    parentJob: kotlinx.coroutines.Job? = null,
+    initialPeriod: InsightPeriod? = null
+) : LibraryScreenModel(parentJob) {
     private val _state = MutableStateFlow(StatisticsState())
     val state = _state.asStateFlow()
     private var snapshot: AnalyticsSnapshot? = null
@@ -95,7 +98,10 @@ class StatisticsScreenModel(
     private val calculationMutex = Mutex()
 
     init {
-        StatisticsCache.lastState?.let { _state.value = it.copy(isLoading = true) }
+        screenCache.lastState?.let { _state.value = it.copy(isLoading = true) }
+        if (initialPeriod != null) {
+            _state.value = _state.value.copy(range = initialPeriod.range, selectedYear = initialPeriod.year, selectedMonth = initialPeriod.month)
+        }
         observationJob = screenModelScope.launch {
             analyticsRepository.observeSnapshots().collect { source ->
                 snapshot = source
@@ -107,6 +113,7 @@ class StatisticsScreenModel(
     }
 
     override fun onDispose() {
+        super.onDispose()
         observationJob?.cancel()
         observationJob = null
         calculationJob?.cancel()
@@ -127,7 +134,10 @@ class StatisticsScreenModel(
     }
 
     fun setRange(range: StatRange, year: Int? = null, month: Int? = null) {
-        _state.value = _state.value.copy(range = range, selectedYear = year, selectedMonth = month)
+        val current = _state.value
+        val next = current.copy(range = range, selectedYear = year, selectedMonth = month)
+        if (next == current) return
+        _state.value = next
         recalculate()
     }
 
@@ -141,7 +151,7 @@ class StatisticsScreenModel(
                 withContext(calculationDispatcher) { compute(source, input) }
             }
             _state.value = result
-            StatisticsCache.lastState = result
+            screenCache.lastState = result
         }
     }
 

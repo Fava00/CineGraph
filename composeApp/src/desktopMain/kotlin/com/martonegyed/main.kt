@@ -4,6 +4,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import com.martonegyed.data.local.account.SecureStoreFactory
 import com.martonegyed.data.local.database.DatabaseDriverFactory
 import java.awt.Dimension
 
@@ -19,6 +20,6 @@ fun main() = application {
     ) {
         window.minimumSize = Dimension(600, 700)
 
-        App(driverFactory = DatabaseDriverFactory())
+        App(driverFactory = DatabaseDriverFactory(), secureStoreFactory = SecureStoreFactory())
     }
 }

@@ -1,0 +1,177 @@
+CREATE TABLE ViewingSyncControl (
+    id INTEGER NOT NULL PRIMARY KEY CHECK(id=1),
+    enabled INTEGER NOT NULL DEFAULT 0,
+    paused INTEGER NOT NULL DEFAULT 0,
+    revision INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO ViewingSyncControl(id) VALUES(1);
+
+CREATE TABLE ViewingSyncRecord (
+    recordKey TEXT NOT NULL PRIMARY KEY,
+    movieStableId TEXT NOT NULL,
+    logStableId TEXT,
+    operationId TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+    payload TEXT,
+    state TEXT NOT NULL DEFAULT 'queued',
+    issue TEXT
+);
+
+CREATE INDEX viewing_sync_state ON ViewingSyncRecord(state,recordKey);
+
+CREATE TABLE ViewingLocalDeletion (
+    recordKey TEXT NOT NULL PRIMARY KEY
+);
+
+CREATE TABLE ViewingIncomingReview (
+    recordKey TEXT NOT NULL PRIMARY KEY,
+    payload TEXT NOT NULL,
+    issue TEXT NOT NULL
+);
+
+CREATE TRIGGER viewing_log_insert AFTER INSERT ON MovieLogEntity
+WHEN EXISTS(SELECT 1 FROM ViewingSyncControl WHERE enabled=1)
+AND (new.watchedDate IS NOT NULL OR upper(new.sourceType) NOT IN ('RATINGS','MANUAL_RATING'))
+AND EXISTS(SELECT 1 FROM WatchlistSyncControl WHERE suppressed=0)
+BEGIN
+    INSERT OR IGNORE INTO ViewingSyncRecord(recordKey,movieStableId,logStableId)
+    SELECT 'log:'||new.stableId,m.stableId,new.stableId FROM MovieEntity m WHERE m.id=new.movieId;
+END;
+
+CREATE TRIGGER viewing_library_insert AFTER INSERT ON LibraryMovieEntity
+WHEN new.isWatched=1 AND EXISTS(SELECT 1 FROM ViewingSyncControl WHERE enabled=1)
+AND EXISTS(SELECT 1 FROM WatchlistSyncControl WHERE suppressed=0)
+BEGIN
+    INSERT OR IGNORE INTO ViewingSyncRecord(recordKey,movieStableId)
+    SELECT 'movie:'||m.stableId,m.stableId FROM MovieEntity m WHERE m.id=new.movieId;
+END;
+
+CREATE TRIGGER viewing_library_update AFTER UPDATE OF isWatched ON LibraryMovieEntity
+WHEN new.isWatched=1 AND old.isWatched=0 AND EXISTS(SELECT 1 FROM ViewingSyncControl WHERE enabled=1)
+AND EXISTS(SELECT 1 FROM WatchlistSyncControl WHERE suppressed=0)
+BEGIN
+    INSERT OR IGNORE INTO ViewingSyncRecord(recordKey,movieStableId)
+    SELECT 'movie:'||m.stableId,m.stableId FROM MovieEntity m WHERE m.id=new.movieId;
+END;
+
+CREATE TRIGGER viewing_log_delete BEFORE DELETE ON MovieLogEntity
+WHEN EXISTS(SELECT 1 FROM WatchlistSyncControl WHERE suppressed=0)
+BEGIN
+    INSERT OR IGNORE INTO ViewingLocalDeletion(recordKey) VALUES('log:'||old.stableId);
+END;
+
+CREATE TRIGGER viewing_movie_delete BEFORE DELETE ON MovieEntity
+WHEN EXISTS(SELECT 1 FROM WatchlistSyncControl WHERE suppressed=0)
+BEGIN
+    INSERT OR IGNORE INTO ViewingLocalDeletion(recordKey) VALUES('movie:'||old.stableId);
+END;
+
+CREATE TRIGGER viewing_library_unwatch AFTER UPDATE OF isWatched ON LibraryMovieEntity
+WHEN new.isWatched=0 AND old.isWatched=1 AND EXISTS(SELECT 1 FROM WatchlistSyncControl WHERE suppressed=0)
+BEGIN
+    INSERT OR IGNORE INTO ViewingLocalDeletion(recordKey)
+    SELECT 'movie:'||stableId FROM MovieEntity WHERE id=new.movieId;
+END;
+
+control:
+SELECT * FROM ViewingSyncControl WHERE id=1;
+
+enable:
+UPDATE ViewingSyncControl SET enabled=1 WHERE id=1;
+
+disableTrackingForLocalCopy:
+UPDATE ViewingSyncControl SET enabled=0, paused=0 WHERE id=1;
+
+pause:
+UPDATE ViewingSyncControl SET paused=:paused WHERE id=1;
+
+cursor:
+UPDATE ViewingSyncControl SET revision=:revision WHERE id=1;
+
+seedMovies:
+INSERT OR IGNORE INTO ViewingSyncRecord(recordKey,movieStableId)
+SELECT 'movie:'||m.stableId,m.stableId FROM MovieEntity m JOIN LibraryMovieEntity l ON l.movieId=m.id WHERE l.isWatched=1;
+
+seedLogs:
+INSERT OR IGNORE INTO ViewingSyncRecord(recordKey,movieStableId,logStableId)
+SELECT 'log:'||g.stableId,m.stableId,g.stableId FROM MovieLogEntity g JOIN MovieEntity m ON m.id=g.movieId
+WHERE g.watchedDate IS NOT NULL OR upper(g.sourceType) NOT IN ('RATINGS','MANUAL_RATING');
+
+queueBackupMovie:
+INSERT OR IGNORE INTO ViewingSyncRecord(recordKey,movieStableId)
+SELECT 'movie:'||m.stableId,m.stableId FROM MovieEntity m
+JOIN LibraryMovieEntity l ON l.movieId=m.id WHERE m.stableId=:stableId AND l.isWatched=1;
+
+queueBackupViewing:
+INSERT OR IGNORE INTO ViewingSyncRecord(recordKey,movieStableId,logStableId)
+SELECT 'log:'||g.stableId,m.stableId,g.stableId FROM MovieLogEntity g
+JOIN MovieEntity m ON m.id=g.movieId WHERE g.stableId=:stableId
+AND (g.watchedDate IS NOT NULL OR upper(g.sourceType) NOT IN ('RATINGS','MANUAL_RATING'));
+
+requeueBackupMovie:
+UPDATE ViewingSyncRecord SET operationId=lower(hex(randomblob(16))),payload=NULL,state='queued',issue=NULL
+WHERE recordKey='movie:'||:stableId AND state IN ('sent','skipped')
+AND EXISTS(SELECT 1 FROM MovieEntity m JOIN LibraryMovieEntity l ON l.movieId=m.id
+    WHERE m.stableId=:stableId AND l.isWatched=1);
+
+requeueMissingViewing:
+UPDATE ViewingSyncRecord SET operationId=lower(hex(randomblob(16))),payload=NULL,state='queued',issue=NULL
+WHERE recordKey='log:'||:stableId AND logStableId=:stableId AND state IN ('sent','skipped');
+
+next:
+SELECT * FROM ViewingSyncRecord WHERE state='queued' ORDER BY recordKey LIMIT 1;
+
+freeze:
+UPDATE ViewingSyncRecord SET payload=:payload WHERE recordKey=:recordKey AND payload IS NULL;
+
+finish:
+UPDATE ViewingSyncRecord SET state=:state,issue=:issue WHERE recordKey=:recordKey;
+
+retryReviewedIdentity:
+UPDATE ViewingSyncRecord SET state='queued',issue=NULL WHERE movieStableId=:movieStableId AND state='blocked'
+AND issue='Film identifiers changed; review the film before syncing.';
+
+pendingCount:
+SELECT count(*) FROM ViewingSyncRecord WHERE state='queued';
+
+blockedCount:
+SELECT (SELECT count(*) FROM ViewingSyncRecord WHERE state='blocked' AND recordKey NOT IN (SELECT recordKey FROM ViewingIncomingReview))+(SELECT count(*) FROM ViewingIncomingReview);
+
+log:
+SELECT * FROM MovieLogEntity WHERE stableId=:stableId;
+
+sameDay:
+SELECT count(*) FROM MovieLogEntity WHERE movieId=:movieId AND watchedDate IS :watchedDate
+AND (watchedDate IS NOT NULL OR upper(sourceType) NOT IN ('RATINGS','MANUAL_RATING'));
+
+removed:
+SELECT count(*) FROM ViewingLocalDeletion WHERE recordKey=:recordKey;
+
+review:
+INSERT OR REPLACE INTO ViewingIncomingReview(recordKey,payload,issue) VALUES(:recordKey,:payload,:issue);
+
+reviews:
+SELECT recordKey,issue FROM ViewingIncomingReview
+UNION ALL SELECT recordKey,issue FROM ViewingSyncRecord WHERE state='blocked' LIMIT 20;
+
+markWatched {
+INSERT OR IGNORE INTO LibraryMovieEntity(movieId,isWatched) VALUES(:movieId,1);
+UPDATE LibraryMovieEntity SET isWatched=1 WHERE movieId=:movieId;
+}
+
+insertRemoteViewing:
+INSERT INTO MovieLogEntity(stableId,movieId,watchedDate,loggedDate,isRewatch,sourceType)
+VALUES(:stableId,:movieId,:watchedDate,:loggedDate,:isRewatch,:sourceType);
+
+record:
+SELECT * FROM ViewingSyncRecord WHERE recordKey=:recordKey;
+
+releaseMergedViewing:
+UPDATE ViewingSyncRecord SET operationId=lower(hex(randomblob(16))),payload=NULL,state='queued',issue=NULL
+WHERE recordKey=:recordKey AND state='blocked' AND logStableId IS NOT NULL;
+
+nextFrozenAddition:
+SELECT * FROM ViewingSyncRecord WHERE state='queued' AND payload IS NOT NULL ORDER BY recordKey LIMIT 1;
+
+rebaseFrozenAddition:
+UPDATE ViewingSyncRecord SET operationId=lower(hex(randomblob(16))),payload=NULL,issue=NULL
+WHERE recordKey=:recordKey AND operationId=:operationId AND state='queued';

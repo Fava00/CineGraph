@@ -31,9 +31,10 @@ internal class BackupRecordReader(private val input: BackupInput, private val ch
     }
 
     fun read(selected: Set<String>, onEntry: (String) -> Unit = {}, record: (String, String) -> Unit): Int {
-        val arrays = setOf("movies", "people", "logs", "customLists", "listEntries", "ignoredMovies")
+        val arrays = backupRecordKinds + backupCsvReviewKinds
         val seen = mutableSetOf<String>()
         var version = 1
+        var includesCsvReviews = false
         expect('{')
         whitespace()
         if (peek() != '}'.code) while (true) {
@@ -47,6 +48,7 @@ internal class BackupRecordReader(private val input: BackupInput, private val ch
                     expect('[')
                     whitespace()
                     if (peek() != ']'.code) while (true) {
+                        if (key in backupCsvReviewKinds) includesCsvReviews = true
                         val text = value(key in selected)
                         onEntry(key)
                         if (text != null) record(key, text)
@@ -65,8 +67,9 @@ internal class BackupRecordReader(private val input: BackupInput, private val ch
         expect('}')
         whitespace()
         require(peek() == -1) { "Unexpected content after backup" }
-        require(seen.containsAll(arrays + "exportedAt")) { "Backup is missing required fields" }
-        require(version in 1..3) { "Unsupported CineGraph backup version: $version" }
+        require(seen.containsAll(backupRecordKinds + "exportedAt")) { "Backup is missing required fields" }
+        require(version in 1..BACKUP_VERSION) { "Unsupported CineGraph backup version: $version" }
+        require(version >= 4 || !includesCsvReviews) { "CSV reviews require CineGraph backup version 4." }
         return version
     }
 

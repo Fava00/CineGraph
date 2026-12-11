@@ -1,0 +1,5 @@
+CREATE TABLE IdentityReviewApproval (
+    remoteId TEXT NOT NULL PRIMARY KEY,
+    localId TEXT NOT NULL,
+    snapshot TEXT NOT NULL
+);

@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.martonegyed.presentation.components.common.MovieRankBadge
+import com.martonegyed.presentation.components.common.collectionPosterUrl
 import com.martonegyed.core.util.MovieListDisplayModel
 
 @Composable
@@ -48,10 +50,12 @@ fun MovieCard(
     titleFontSize: TextUnit = 14.sp,
     metaFontSize: TextUnit = 12.sp,
     ratingFontSize: TextUnit = 11.sp,
+    rank: Int? = null,
     onTap: () -> Unit
 ) {
     val cardShape = RoundedCornerShape(12.dp)
     val posterShape = RoundedCornerShape(10.dp)
+    val metadataStyle = MaterialTheme.typography.labelSmall
 
 
     Box(
@@ -81,7 +85,7 @@ fun MovieCard(
                 ) {
                     if (item.posterPath != null) {
                         AsyncImage(
-                            model = "https://image.tmdb.org/t/p/w500${item.posterPath}",
+                            model = collectionPosterUrl(item.posterPath),
                             contentDescription = item.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
@@ -93,6 +97,9 @@ fun MovieCard(
                             modifier = Modifier.align(Alignment.Center),
                             tint = Color.Gray
                         )
+                    }
+                    if (rank != null) {
+                        MovieRankBadge(rank, Modifier.align(Alignment.TopCenter).padding(top = 6.dp))
                     }
                 }
 
@@ -111,6 +118,7 @@ fun MovieCard(
                             lineHeight = titleFontSize * 1.2
                         ),
                         color = Color.White,
+                        minLines = 2,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = if (centerTitle) TextAlign.Center else TextAlign.Start
@@ -120,16 +128,15 @@ fun MovieCard(
                 Spacer(modifier = Modifier.heightIn(min = 6.dp))
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = if (item.year > 0) item.year.toString() else "",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            color = Color(0xFF9AA0A6),
-                            fontSize = metaFontSize
-                        ),
+                        style = metadataStyle,
+                        color = Color(0xFF9AA0A6),
+                        fontSize = metaFontSize,
                         textAlign = if (centerTitle) TextAlign.Center else TextAlign.Start,
                         maxLines = 1
                     )
@@ -147,6 +154,7 @@ fun MovieCard(
                             Spacer(modifier = Modifier.size(4.dp))
                             Text(
                                 text = item.userRating.toString(),
+                                style = metadataStyle,
                                 color = Color.White,
                                 fontSize = ratingFontSize,
                                 fontWeight = FontWeight.SemiBold,

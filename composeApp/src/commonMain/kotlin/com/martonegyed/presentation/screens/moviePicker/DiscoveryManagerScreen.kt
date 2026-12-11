@@ -28,6 +28,7 @@ import coil3.compose.AsyncImage
 import com.martonegyed.core.util.roundToDecimals
 import com.martonegyed.domain.model.Movie
 import com.martonegyed.presentation.screens.details.MovieDetailScreen
+import com.martonegyed.presentation.components.common.AppTopBar
 
 data class DiscoveryManagerScreen(
     val showBackButton: Boolean = true
@@ -43,7 +44,7 @@ data class DiscoveryManagerScreen(
         Scaffold(
             containerColor = Color(0xFF14181C),
             topBar = {
-                TopAppBar(
+                AppTopBar(
                     title = { Text("Discovery Manager") },
                     navigationIcon = {
                         if (showBackButton) {

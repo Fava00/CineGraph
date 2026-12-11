@@ -1,0 +1,264 @@
+CREATE TABLE AccountSetup (
+    id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+    guestChoice TEXT NOT NULL
+);
+
+CREATE TABLE GuestMergeBaseline (
+    entryKey TEXT NOT NULL PRIMARY KEY,
+    fingerprint TEXT NOT NULL
+);
+
+guestMergeBaseline:
+SELECT * FROM GuestMergeBaseline;
+
+pendingGuestIdentities:
+SELECT count(*) FROM GuestMergeBaseline WHERE entryKey LIKE 'pendingIdentity:%';
+
+clearGuestMergeBaseline:
+DELETE FROM GuestMergeBaseline;
+
+clearGuestMergeObservation:
+DELETE FROM GuestMergeBaseline WHERE entryKey LIKE 'observed:%' OR entryKey = 'observedVersion';
+
+saveGuestMergeBaseline:
+INSERT INTO GuestMergeBaseline(entryKey, fingerprint) VALUES (:entryKey, :fingerprint);
+
+CREATE TABLE GuestMergeRevision (
+    id INTEGER NOT NULL PRIMARY KEY CHECK(id = 1),
+    revision INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO GuestMergeRevision(id) VALUES (1);
+
+CREATE TABLE GuestMergeDecision (
+    entryKey TEXT NOT NULL PRIMARY KEY,
+    useGuest INTEGER NOT NULL,
+    context TEXT NOT NULL,
+    targetStableId TEXT,
+    guestRevision INTEGER NOT NULL,
+    accountRevision INTEGER NOT NULL
+);
+
+CREATE TABLE GuestMergeFilmMapping (
+    guestStableId TEXT NOT NULL PRIMARY KEY,
+    targetStableId TEXT NOT NULL,
+    guestIdentity TEXT NOT NULL,
+    targetIdentity TEXT NOT NULL
+);
+
+CREATE TABLE GuestMergeLogMapping (
+    guestStableId TEXT NOT NULL PRIMARY KEY,
+    accountStableId TEXT NOT NULL,
+    accountMovieStableId TEXT NOT NULL
+);
+
+CREATE TRIGGER guest_review_MovieEntity_insert AFTER INSERT ON MovieEntity
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER guest_review_MovieEntity_update AFTER UPDATE ON MovieEntity
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER guest_review_MovieEntity_delete AFTER DELETE ON MovieEntity
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER guest_review_LibraryMovieEntity_insert AFTER INSERT ON LibraryMovieEntity
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER guest_review_LibraryMovieEntity_update AFTER UPDATE ON LibraryMovieEntity
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER guest_review_LibraryMovieEntity_delete AFTER DELETE ON LibraryMovieEntity
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER guest_review_MovieLogEntity_insert AFTER INSERT ON MovieLogEntity
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER guest_review_MovieLogEntity_update AFTER UPDATE ON MovieLogEntity
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER guest_review_MovieLogEntity_delete AFTER DELETE ON MovieLogEntity
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER guest_review_CustomList_insert AFTER INSERT ON CustomList
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER guest_review_CustomList_update AFTER UPDATE ON CustomList
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER guest_review_CustomList_delete AFTER DELETE ON CustomList
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER guest_review_ListEntry_insert AFTER INSERT ON ListEntry
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER guest_review_ListEntry_update AFTER UPDATE ON ListEntry
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER guest_review_ListEntry_delete AFTER DELETE ON ListEntry
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER guest_review_DiscoveryIgnoredEntity_insert AFTER INSERT ON DiscoveryIgnoredEntity
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER guest_review_DiscoveryIgnoredEntity_update AFTER UPDATE ON DiscoveryIgnoredEntity
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER guest_review_DiscoveryIgnoredEntity_delete AFTER DELETE ON DiscoveryIgnoredEntity
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER guest_review_GuestMergeBaseline_insert AFTER INSERT ON GuestMergeBaseline
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER guest_review_GuestMergeBaseline_update AFTER UPDATE ON GuestMergeBaseline
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER guest_review_GuestMergeBaseline_delete AFTER DELETE ON GuestMergeBaseline
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+guestMergeRevision:
+SELECT revision FROM GuestMergeRevision WHERE id = 1;
+
+validGuestMergeDecisions:
+SELECT entryKey, useGuest, context, targetStableId FROM GuestMergeDecision WHERE guestRevision = :guestRevision AND accountRevision = :accountRevision;
+
+saveGuestMergeDecision:
+INSERT OR REPLACE INTO GuestMergeDecision(entryKey, useGuest, context, targetStableId, guestRevision, accountRevision)
+VALUES (:entryKey, :useGuest, :context, :targetStableId, :guestRevision, :accountRevision);
+
+clearGuestMergeDecisions:
+DELETE FROM GuestMergeDecision;
+
+guestMergeFilmMapping:
+SELECT * FROM GuestMergeFilmMapping WHERE guestStableId = :guestStableId;
+
+saveGuestMergeFilmMapping:
+INSERT OR REPLACE INTO GuestMergeFilmMapping(guestStableId, targetStableId, guestIdentity, targetIdentity)
+VALUES (:guestStableId, :targetStableId, :guestIdentity, :targetIdentity);
+
+guestMergeLogMapping:
+SELECT * FROM GuestMergeLogMapping WHERE guestStableId = :guestStableId;
+
+guestMergeMappedLogsForMovie:
+SELECT accountStableId FROM GuestMergeLogMapping WHERE accountMovieStableId = :accountMovieStableId;
+
+saveGuestMergeLogMapping:
+INSERT OR REPLACE INTO GuestMergeLogMapping(guestStableId, accountStableId, accountMovieStableId)
+VALUES (:guestStableId, :accountStableId, :accountMovieStableId);
+
+readGuestChoice:
+SELECT guestChoice FROM AccountSetup WHERE id = 1;
+
+saveGuestChoice:
+INSERT OR REPLACE INTO AccountSetup(id, guestChoice) VALUES (1, :guestChoice);
+
+guestContentCount:
+SELECT (SELECT count(*) FROM LibraryMovieEntity) + (SELECT count(*) FROM MovieLogEntity) +
+    (SELECT count(*) FROM CustomList) + (SELECT count(*) FROM DiscoveryIgnoredEntity);
+
+accountDeletionPendingWork:
+SELECT (SELECT count(*) FROM WatchlistDirty) + (SELECT count(*) FROM WatchlistPendingOperation) +
+    (SELECT count(*) FROM ViewingSyncRecord WHERE state IN ('queued','blocked')) +
+    (SELECT count(*) FROM RatingOnlySyncRecord WHERE state IN ('queued','blocked')) +
+    (SELECT count(*) FROM ViewingMutationDirty) + (SELECT count(*) FROM ViewingMutationPending) +
+    (SELECT count(*) FROM ViewingIncomingReview) + (SELECT count(*) FROM BackupMergeRecord WHERE applied=0) +
+    (SELECT count(*) FROM BackupMergeDeferredChange) + (SELECT count(*) FROM BackupMergeReview WHERE decision IS NULL) +
+    (SELECT count(*) FROM AccountFilmMergeRequest) + (SELECT count(*) FROM AccountFilmMergeInbox WHERE applied=0) +
+    (SELECT count(*) FROM AccountFilmMergeDecision) + (SELECT count(*) FROM FilmIdentityDecision) +
+    (SELECT count(*) FROM SelectedViewingUpload) + (SELECT count(*) FROM ViewingPairChoiceQueue);
+
+backupPreviewMovies:
+SELECT id, stableId, name, year, tmdbId, imdbId, letterboxdUri FROM MovieEntity;
+
+movieForBackupMerge:
+SELECT * FROM MovieWithLibraryState WHERE stableId = :stableId;
+
+backupMovieStableId:
+SELECT stableId FROM MovieEntity WHERE id = :id;
+
+matchingMovies:
+SELECT * FROM MovieWithLibraryState
+WHERE stableId = :stableId
+    OR (imdbId IS NOT NULL AND imdbId = :imdbId)
+    OR (letterboxdUri IS NOT NULL AND letterboxdUri = :letterboxdUri)
+    OR (tmdbId IS NOT NULL AND tmdbId = :tmdbId);
+
+matchingSeparateMovie:
+SELECT * FROM MovieWithLibraryState WHERE tmdbId = :tmdbId OR (imdbId IS NOT NULL AND imdbId = :imdbId);
+
+logByIdentity:
+SELECT * FROM MovieLogEntity WHERE stableId = :stableId;
+
+nextMovieId:
+SELECT COALESCE(MAX(id), 0) + 1 FROM MovieEntity;
+
+nextLogId:
+SELECT COALESCE(MAX(id), 0) + 1 FROM MovieLogEntity;
+
+nextListId:
+SELECT COALESCE(MAX(id), 0) + 1 FROM CustomList;
+
+matchingLists:
+SELECT * FROM CustomList WHERE stableId = :stableId OR name = :name;
+
+listByStableId:
+SELECT * FROM CustomList WHERE stableId = :stableId;
+
+mergeLibraryState {
+INSERT OR IGNORE INTO LibraryMovieEntity(movieId, stableId, isWatched, inWatchlist, addedDate)
+VALUES (:movieId, :stableId, :isWatched, :inWatchlist, :addedDate);
+UPDATE LibraryMovieEntity SET
+    isWatched = MAX(isWatched, :isWatched),
+    inWatchlist = MAX(inWatchlist, :inWatchlist),
+    addedDate = COALESCE(addedDate, :addedDate)
+WHERE movieId = :movieId;
+}
+
+mergeListEntry:
+INSERT OR IGNORE INTO ListEntry(listId, movieId) VALUES (:listId, :movieId);
+
+hasListEntry:
+SELECT count(*) FROM ListEntry WHERE listId = :listId AND movieId = :movieId;
+
+ignoredExists:
+SELECT count(*) FROM DiscoveryIgnoredEntity WHERE tmdbId = :tmdbId;

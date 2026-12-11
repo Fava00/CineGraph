@@ -4,15 +4,25 @@ import com.martonegyed.data.local.catalog.MovieMetadataWriter
 
 import com.martonegyed.data.database.CineGraphDatabase
 import com.martonegyed.data.remote.TmdbApiService
+import com.martonegyed.data.remote.TmdbBulkRequest
 import com.martonegyed.data.remote.TmdbMovieDetailsResponse
 import com.martonegyed.domain.model.Movie
 import com.martonegyed.domain.model.MovieLog
 import com.martonegyed.domain.model.Person
 import com.martonegyed.domain.model.SimilarMovie
+import com.martonegyed.domain.repository.MovieCardMetadata
 import com.martonegyed.domain.repository.MovieDetailsRepository
+import com.martonegyed.domain.repository.MoviePersonalState
+import app.cash.sqldelight.coroutines.asFlow
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.Json
 
 class SqlDelightMovieDetailsRepository(
@@ -25,12 +35,48 @@ class SqlDelightMovieDetailsRepository(
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
+    private val cardRequests = Semaphore(3)
+
+    override suspend fun getCardMetadata(tmdbId: Int, known: MovieCardMetadata): MovieCardMetadata =
+        withContext(dispatcher) {
+            if (known.posterPath != null && known.runtimeMinutes != null) return@withContext known
+            val cached = database.movieEntityQueries.getMovieCardMetadataByTmdbId(tmdbId.toString()).executeAsOneOrNull()
+            val poster = known.posterPath ?: cached?.posterPath?.takeIf { it.isNotBlank() }
+            val runtime = known.runtimeMinutes ?: cached?.runtimeMinutes?.toInt()?.takeIf { it > 0 }
+            if (poster != null && runtime != null) return@withContext MovieCardMetadata(poster, runtime)
+            val remote = cardRequests.withPermit { withContext(TmdbBulkRequest) { tmdbService.getMovieCard(tmdbId) } }
+            MovieCardMetadata(poster ?: remote?.posterPath?.takeIf { it.isNotBlank() },
+                runtime ?: remote?.runtime?.takeIf { it > 0 })
+        }
+
+    override suspend fun findTmdbIdByImdbId(imdbId: String): Int? = withContext(dispatcher) {
+        require(imdbId.matches(Regex("tt[0-9]+")))
+        val localId = database.movieEntityQueries.getMovieIdByImdbId(imdbId).executeAsOneOrNull()
+        val cachedTmdbId = localId?.let { database.movieEntityQueries.getMovieById(it).executeAsOneOrNull()?.tmdbId }
+        cachedTmdbId?.toIntOrNull()?.takeIf { it > 0 }
+            ?: tmdbService.findByImdbId(imdbId)?.movieResults?.singleOrNull()?.id?.takeIf { it > 0 }
+    }
 
     override suspend fun getLogs(movieId: Long): List<MovieLog> = withContext(dispatcher) {
+        readLogs(movieId)
+    }
+
+    override fun observePersonalState(movieId: Long): Flow<MoviePersonalState?> =
+        database.movieEntityQueries.getMoviePersonalState(movieId).asFlow().conflate().map {
+            withContext(dispatcher) {
+                database.movieEntityQueries.transactionWithResult {
+                    val row = database.movieEntityQueries.getMoviePersonalState(movieId).executeAsOneOrNull()
+                        ?: return@transactionWithResult null
+                    MoviePersonalState(readLogs(movieId), row.rating, row.watchedDate,
+                        row.inWatchlist == 1L, row.addedDate, row.isRewatch == 1L)
+                }
+            }
+        }.distinctUntilChanged()
+
+    private fun readLogs(movieId: Long): List<MovieLog> =
         database.movieEntityQueries.getLogsForMovie(movieId).executeAsList().map {
             MovieLog(it.id, it.watchedDate, it.rating, it.review, it.isRewatch == 1L, it.ratedDate, it.createdAt, it.sourceType, it.stableId)
         }
-    }
 
     override suspend fun resolveMovie(movie: Movie): Movie? = withContext(dispatcher) {
         val tmdbId = movie.tmdbId?.takeIf { it > 0 }

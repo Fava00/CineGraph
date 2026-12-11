@@ -1,0 +1,24 @@
+otherWork:
+SELECT count(*) FROM (
+    SELECT 1 FROM WatchlistDirty
+    UNION ALL SELECT 1 FROM WatchlistPendingOperation
+    UNION ALL SELECT 1 FROM WatchlistIncomingConflict
+    UNION ALL SELECT 1 FROM ViewingSyncRecord WHERE state IN ('queued', 'blocked') AND (recordKey != :reviewKey OR state != 'blocked')
+    UNION ALL SELECT 1 FROM RatingOnlySyncRecord WHERE state IN ('queued', 'blocked') AND ('rating:' || logStableId != :reviewKey OR state != 'blocked')
+    UNION ALL SELECT 1 FROM ViewingMutationDirty
+    UNION ALL SELECT 1 FROM ViewingMutationPending
+    UNION ALL SELECT 1 FROM ViewingIncomingReview
+    UNION ALL SELECT 1 FROM ViewingResolutionQueue
+    UNION ALL SELECT 1 FROM ViewingDeletedResolutionQueue
+    UNION ALL SELECT 1 FROM ViewingFilmRestoreQueue
+    UNION ALL SELECT 1 FROM SelectedViewingUpload
+    UNION ALL SELECT 1 FROM FilmIdentityDecision WHERE recordKey != :reviewKey OR frozenRequest IS NOT NULL
+    UNION ALL SELECT 1 FROM AccountFilmMergeRequest
+    UNION ALL SELECT 1 FROM AccountFilmMergeInbox WHERE applied=0
+    UNION ALL SELECT 1 FROM BackupMergeDeferredChange
+    UNION ALL SELECT 1 FROM BackupMergeReview
+    UNION ALL SELECT 1 FROM BackupMergeRecord WHERE applied = 0
+    UNION ALL SELECT 1 FROM ViewingBaselineBootstrap WHERE complete = 0
+    UNION ALL SELECT 1 FROM ViewingPersonalSeedControl WHERE completed = 0
+    LIMIT 1
+);

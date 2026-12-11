@@ -1,0 +1,71 @@
+CREATE TABLE ViewingSyncControl (
+    id INTEGER NOT NULL PRIMARY KEY CHECK(id=1),
+    enabled INTEGER NOT NULL DEFAULT 0,
+    paused INTEGER NOT NULL DEFAULT 0,
+    revision INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO ViewingSyncControl(id) VALUES(1);
+
+CREATE TABLE ViewingSyncRecord (
+    recordKey TEXT NOT NULL PRIMARY KEY,
+    movieStableId TEXT NOT NULL,
+    logStableId TEXT,
+    operationId TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+    payload TEXT,
+    state TEXT NOT NULL DEFAULT 'queued',
+    issue TEXT
+);
+
+CREATE INDEX viewing_sync_state ON ViewingSyncRecord(state,recordKey);
+
+CREATE TABLE ViewingLocalDeletion (
+    recordKey TEXT NOT NULL PRIMARY KEY
+);
+
+CREATE TABLE ViewingIncomingReview (
+    recordKey TEXT NOT NULL PRIMARY KEY,
+    payload TEXT NOT NULL,
+    issue TEXT NOT NULL
+);
+
+CREATE TRIGGER viewing_log_insert AFTER INSERT ON MovieLogEntity
+WHEN EXISTS(SELECT 1 FROM ViewingSyncControl WHERE enabled=1)
+AND (new.watchedDate IS NOT NULL OR upper(new.sourceType) NOT IN ('RATINGS','MANUAL_RATING'))
+AND EXISTS(SELECT 1 FROM WatchlistSyncControl WHERE suppressed=0)
+BEGIN
+    INSERT OR IGNORE INTO ViewingSyncRecord(recordKey,movieStableId,logStableId)
+    SELECT 'log:'||new.stableId,m.stableId,new.stableId FROM MovieEntity m WHERE m.id=new.movieId;
+END;
+
+CREATE TRIGGER viewing_library_insert AFTER INSERT ON LibraryMovieEntity
+WHEN new.isWatched=1 AND EXISTS(SELECT 1 FROM ViewingSyncControl WHERE enabled=1)
+AND EXISTS(SELECT 1 FROM WatchlistSyncControl WHERE suppressed=0)
+BEGIN
+    INSERT OR IGNORE INTO ViewingSyncRecord(recordKey,movieStableId)
+    SELECT 'movie:'||m.stableId,m.stableId FROM MovieEntity m WHERE m.id=new.movieId;
+END;
+
+CREATE TRIGGER viewing_library_update AFTER UPDATE OF isWatched ON LibraryMovieEntity
+WHEN new.isWatched=1 AND old.isWatched=0 AND EXISTS(SELECT 1 FROM ViewingSyncControl WHERE enabled=1)
+AND EXISTS(SELECT 1 FROM WatchlistSyncControl WHERE suppressed=0)
+BEGIN
+    INSERT OR IGNORE INTO ViewingSyncRecord(recordKey,movieStableId)
+    SELECT 'movie:'||m.stableId,m.stableId FROM MovieEntity m WHERE m.id=new.movieId;
+END;
+
+CREATE TRIGGER viewing_log_delete BEFORE DELETE ON MovieLogEntity
+BEGIN
+    INSERT OR IGNORE INTO ViewingLocalDeletion(recordKey) VALUES('log:'||old.stableId);
+END;
+
+CREATE TRIGGER viewing_movie_delete BEFORE DELETE ON MovieEntity
+BEGIN
+    INSERT OR IGNORE INTO ViewingLocalDeletion(recordKey) VALUES('movie:'||old.stableId);
+END;
+
+CREATE TRIGGER viewing_library_unwatch AFTER UPDATE OF isWatched ON LibraryMovieEntity
+WHEN new.isWatched=0 AND old.isWatched=1
+BEGIN
+    INSERT OR IGNORE INTO ViewingLocalDeletion(recordKey)
+    SELECT 'movie:'||stableId FROM MovieEntity WHERE id=new.movieId;
+END;

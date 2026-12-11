@@ -1,0 +1,6 @@
+CREATE TABLE ViewingFilmRestoreQueue (
+    recordKey TEXT NOT NULL PRIMARY KEY,
+    operationId TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+    originalPayload TEXT NOT NULL,
+    request TEXT NOT NULL
+);

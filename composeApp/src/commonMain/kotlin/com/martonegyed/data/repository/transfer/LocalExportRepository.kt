@@ -84,7 +84,7 @@ class LocalExportRepository(
             for (batch in missing.chunked(4)) {
                 val resolved = coroutineScope {
                     batch.map { movie ->
-                        async { movie to tmdbApi.getMovieImdbId(movie.tmdbId!!.toInt()) }
+                        async(com.martonegyed.data.remote.TmdbBulkRequest) { movie to tmdbApi.getMovieImdbId(movie.tmdbId!!.toInt()) }
                     }.awaitAll()
                 }
                 val unresolved = resolved.filter { it.second.isNullOrBlank() }

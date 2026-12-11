@@ -1,0 +1,79 @@
+CREATE TABLE WatchlistSyncControl (
+    id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+    enabled INTEGER NOT NULL DEFAULT 0,
+    suppressed INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO WatchlistSyncControl(id) VALUES (1);
+
+CREATE TABLE WatchlistDirty (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    movieStableId TEXT NOT NULL UNIQUE,
+    inWatchlist INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    year INTEGER,
+    tmdbId TEXT,
+    imdbId TEXT,
+    letterboxdUri TEXT,
+    addedDate TEXT
+);
+
+CREATE TABLE WatchlistRemoteState (
+    movieStableId TEXT NOT NULL PRIMARY KEY,
+    version INTEGER NOT NULL
+);
+
+CREATE TABLE WatchlistPendingOperation (
+    movieStableId TEXT NOT NULL PRIMARY KEY,
+    operationId TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16)))),
+    sequence INTEGER NOT NULL,
+    expectedVersion INTEGER NOT NULL,
+    inWatchlist INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    year INTEGER,
+    tmdbId TEXT,
+    imdbId TEXT,
+    letterboxdUri TEXT,
+    addedDate TEXT,
+    conflict TEXT
+);
+
+CREATE TRIGGER watchlist_library_insert
+AFTER INSERT ON LibraryMovieEntity
+WHEN new.inWatchlist = 1 AND EXISTS (SELECT 1 FROM WatchlistSyncControl WHERE enabled = 1 AND suppressed = 0)
+BEGIN
+    DELETE FROM WatchlistDirty WHERE movieStableId IN (SELECT stableId FROM MovieEntity WHERE id = new.movieId);
+    INSERT INTO WatchlistDirty(movieStableId, inWatchlist, title, year, tmdbId, imdbId, letterboxdUri, addedDate)
+    SELECT m.stableId, new.inWatchlist, m.name, m.year, m.tmdbId, m.imdbId, m.letterboxdUri, new.addedDate
+    FROM MovieEntity m WHERE m.id = new.movieId;
+END;
+
+CREATE TRIGGER watchlist_library_update
+AFTER UPDATE ON LibraryMovieEntity
+WHEN new.inWatchlist != old.inWatchlist AND EXISTS (SELECT 1 FROM WatchlistSyncControl WHERE enabled = 1 AND suppressed = 0)
+BEGIN
+    DELETE FROM WatchlistDirty WHERE movieStableId IN (SELECT stableId FROM MovieEntity WHERE id = new.movieId);
+    INSERT INTO WatchlistDirty(movieStableId, inWatchlist, title, year, tmdbId, imdbId, letterboxdUri, addedDate)
+    SELECT m.stableId, new.inWatchlist, m.name, m.year, m.tmdbId, m.imdbId, m.letterboxdUri, new.addedDate
+    FROM MovieEntity m WHERE m.id = new.movieId;
+END;
+
+CREATE TRIGGER watchlist_library_delete
+BEFORE DELETE ON LibraryMovieEntity
+WHEN old.inWatchlist = 1 AND EXISTS (SELECT 1 FROM WatchlistSyncControl WHERE enabled = 1 AND suppressed = 0)
+BEGIN
+    DELETE FROM WatchlistDirty WHERE movieStableId IN (SELECT stableId FROM MovieEntity WHERE id = old.movieId);
+    INSERT INTO WatchlistDirty(movieStableId, inWatchlist, title, year, tmdbId, imdbId, letterboxdUri, addedDate)
+    SELECT m.stableId, 0, m.name, m.year, m.tmdbId, m.imdbId, m.letterboxdUri, old.addedDate
+    FROM MovieEntity m WHERE m.id = old.movieId;
+END;
+
+CREATE TRIGGER watchlist_movie_delete
+BEFORE DELETE ON MovieEntity
+WHEN EXISTS (SELECT 1 FROM WatchlistSyncControl WHERE enabled = 1 AND suppressed = 0)
+    AND EXISTS (SELECT 1 FROM LibraryMovieEntity WHERE movieId = old.id AND inWatchlist = 1)
+BEGIN
+    DELETE FROM WatchlistDirty WHERE movieStableId = old.stableId;
+    INSERT INTO WatchlistDirty(movieStableId, inWatchlist, title, year, tmdbId, imdbId, letterboxdUri, addedDate)
+    SELECT old.stableId, 0, old.name, old.year, old.tmdbId, old.imdbId, old.letterboxdUri, addedDate
+    FROM LibraryMovieEntity WHERE movieId = old.id;
+END;

@@ -1,0 +1,16 @@
+CREATE TABLE RecentMovieSearch (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    normalizedQuery TEXT NOT NULL UNIQUE,
+    query TEXT NOT NULL
+);
+
+recent:
+SELECT query FROM RecentMovieSearch ORDER BY id DESC LIMIT 6;
+
+record:
+INSERT OR REPLACE INTO RecentMovieSearch(normalizedQuery, query) VALUES (?, ?);
+
+trimHistory:
+DELETE FROM RecentMovieSearch WHERE id NOT IN (
+    SELECT id FROM RecentMovieSearch ORDER BY id DESC LIMIT 6
+);

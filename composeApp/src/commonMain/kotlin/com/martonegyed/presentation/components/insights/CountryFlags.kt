@@ -59,7 +59,6 @@ private val countryAlpha2ByNormalizedName: Map<String, String> = mapOf(
     "eritrea" to "ER",
     "estonia" to "EE",
     "eswatini" to "SZ",
-    "eswatini" to "SZ",
     "ethiopia" to "ET",
     "falkland is." to "FK",
     "falkland islands" to "FK",

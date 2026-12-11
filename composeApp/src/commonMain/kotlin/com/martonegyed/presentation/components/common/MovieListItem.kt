@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -13,11 +14,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -42,17 +45,26 @@ fun MovieListItem(
     titleFontSize: TextUnit = 16.sp,
     metaFontSize: TextUnit = 14.sp,
     supportingFontSize: TextUnit = 12.sp,
+    rank: Int? = null,
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
     onTap: () -> Unit
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onTap)
-            .padding(horizontal = 4.dp, vertical = 6.dp),
+            .padding(contentPadding),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (rank != null) {
+            Box(Modifier.widthIn(min = 58.dp).padding(end = 8.dp), contentAlignment = Alignment.Center) {
+                MovieRankBadge(rank)
+            }
+        }
         Box(
             modifier = Modifier
+                .align(Alignment.Top)
                 .width(posterWidth)
                 .aspectRatio(0.66f)
                 .clip(RoundedCornerShape(8.dp))
@@ -60,7 +72,7 @@ fun MovieListItem(
         ) {
             if (item.posterPath != null) {
                 AsyncImage(
-                    model = "https://image.tmdb.org/t/p/w500${item.posterPath}",
+                    model = collectionPosterUrl(item.posterPath),
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -77,13 +89,14 @@ fun MovieListItem(
 
         Spacer(modifier = Modifier.width(16.dp))
 
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f).align(Alignment.Top)) {
             Text(
                 text = item.title,
                 color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
                 fontSize = titleFontSize,
                 fontWeight = FontWeight.Bold,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
 
@@ -94,6 +107,7 @@ fun MovieListItem(
                     Text(
                         text = item.year.toString(),
                         color = Color.Gray,
+                        style = MaterialTheme.typography.bodyMedium,
                         fontSize = metaFontSize
                     )
                 }
@@ -110,13 +124,19 @@ fun MovieListItem(
                     Text(
                         text = item.userRating.toString(),
                         color = Color.White,
+                        style = MaterialTheme.typography.bodyMedium,
                         fontSize = metaFontSize,
                         fontWeight = FontWeight.Medium
                     )
                 }
             }
 
-            if (!item.watchedDate.isNullOrEmpty()) {
+            val dateLabel = when {
+                !item.watchlistDate.isNullOrBlank() -> "Added ${item.watchlistDate}"
+                !item.watchedDate.isNullOrBlank() -> "Watched ${item.watchedDate}"
+                else -> null
+            }
+            if (dateLabel != null) {
                 Spacer(modifier = Modifier.height(4.dp))
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -131,8 +151,9 @@ fun MovieListItem(
                     }*/
 
                     Text(
-                        text = "Watched ${item.watchedDate}",
+                        text = dateLabel,
                         color = Color.Gray.copy(alpha = 0.8f),
+                        style = MaterialTheme.typography.bodySmall,
                         fontSize = supportingFontSize
                     )
                 }

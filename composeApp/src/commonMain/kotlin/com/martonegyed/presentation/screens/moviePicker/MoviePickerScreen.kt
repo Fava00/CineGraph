@@ -19,13 +19,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,7 +32,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RangeSlider
@@ -48,15 +44,11 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -68,8 +60,9 @@ import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import com.martonegyed.core.ui.adaptive.AdaptiveLayout
 import com.martonegyed.core.util.roundToDecimals
-import com.martonegyed.presentation.components.common.AppDrawer
-import kotlinx.coroutines.launch
+import com.martonegyed.presentation.components.common.AppSectionTabs
+import com.martonegyed.presentation.components.common.AppBackButton
+import com.martonegyed.presentation.components.common.AppTopBar
 import kotlin.math.roundToInt
 
 data class MoviePickerScreen(
@@ -84,194 +77,164 @@ data class MoviePickerScreen(
         val screenModel = koinScreenModel<MoviePickerScreenModel>()
         val uiState by screenModel.uiState.collectAsState()
         val snackbarHostState = remember { SnackbarHostState() }
-        val scope = rememberCoroutineScope()
-        val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
 
-        ModalNavigationDrawer(
-            drawerState = drawerState,
-            drawerContent = {
-                AppDrawer(
-                    navigator = navigator,
-                    currentScreen = this@MoviePickerScreen,
-                    closeDrawer = {
-                        scope.launch { drawerState.close() }
-                    }
-                )
-            },
-            gesturesEnabled = !showBackButton
-        ) {
-            Scaffold(
-                snackbarHost = { SnackbarHost(snackbarHostState) },
-                topBar = {
-                    TopAppBar(
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                Column {
+                    AppTopBar(
+                        showGlobalSearch = true,
                         title = { Text("Movie Picker") },
-                        navigationIcon = {
-                            IconButton(
-                                onClick = {
-                                    if (showBackButton) {
-                                        navigator.pop()
-                                    } else {
-                                        scope.launch { drawerState.open() }
-                                    }
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = if (showBackButton) Icons.AutoMirrored.Filled.ArrowBack else Icons.Default.Menu,
-                                    contentDescription = if (showBackButton) "Back" else "Menu"
-                                )
-                            }
-                        },
+                        navigationIcon = { AppBackButton(navigator) },
                         actions = {
                             IconButton(
                                 onClick = { navigator.push(DiscoveryManagerScreen()) }
                             ) {
                                 Icon(Icons.Default.Tune, contentDescription = "Discovery Manager")
                             }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = colors.background
-                        )
+                        }
                     )
-                },
-                bottomBar = {
-                    Surface(
-                        color = colors.background,
-                        tonalElevation = 6.dp
+                    AppSectionTabs()
+                }
+            },
+            bottomBar = {
+                Surface(
+                    color = colors.background,
+                    tonalElevation = 6.dp
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 12.dp)
                     ) {
-                        Box(
+                        Button(
+                            onClick = {
+                                navigator.push(MoviePickerResultsScreen(screenModel.buildRequest()))
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 12.dp)
+                                .height(54.dp),
+                            shape = MaterialTheme.shapes.medium,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF00E054),
+                                contentColor = Color.Black
+                            )
                         ) {
-                            Button(
-                                onClick = {
-                                    navigator.push(MoviePickerResultsScreen(screenModel.buildRequest()))
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(54.dp),
-                                shape = MaterialTheme.shapes.medium,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFF00E054),
-                                    contentColor = Color.Black
-                                )
-                            ) {
-                                Text("Find Movies", fontWeight = FontWeight.Bold)
-                            }
+                            Text("Find Movies", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
-            ) { padding ->
-                AdaptiveLayout(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding)
-                        .background(Color(0xFF14181C))
-                ) { adaptive ->
-                    val scaffold = adaptive.tokens.scaffold
-                    val compact = adaptive.window.isCompact
+            }
+        ) { padding ->
+            AdaptiveLayout(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .background(Color(0xFF14181C))
+            ) { adaptive ->
+                val scaffold = adaptive.tokens.scaffold
+                val compact = adaptive.window.isCompact
 
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(
-                            horizontal = if (compact) 12.dp else scaffold.horizontalPadding,
-                            vertical = if (compact) 10.dp else scaffold.verticalPadding
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(if (compact) 16.dp else scaffold.sectionSpacing)
-                    ) {
-                        item { SectionTitle("Search source") }
-                        item {
-                            SearchSourceChooser(
-                                selected = uiState.source,
-                                onSelected = screenModel::setSource
-                            )
-                        }
-
-                        if (uiState.needsSearchDepth) {
-                            item { SectionTitle("Search depth") }
-                            item {
-                                SearchDepthSection(
-                                    searchDepth = uiState.searchDepth,
-                                    etaText = uiState.searchDepthEtaText,
-                                    onDepthChange = screenModel::setSearchDepth
-                                )
-                            }
-                        }
-
-                        item { Divider(colors) }
-                        item { SectionTitle("I want to watch…") }
-                        item {
-                            WatchIntentChooser(
-                                selected = uiState.watchIntent,
-                                onSelected = screenModel::setWatchIntent
-                            )
-                        }
-
-                        item { Divider(colors) }
-                        item { SectionTitle("Genres") }
-                        item {
-                            if (uiState.isLoadingMeta && uiState.availableGenres.isEmpty()) {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            } else {
-                                GenreChooser(
-                                    genres = uiState.availableGenres,
-                                    states = uiState.genreStates,
-                                    onGenreTap = screenModel::cycleGenre
-                                )
-                            }
-                        }
-
-                        item { Divider(colors) }
-                        item { SectionTitle("Runtime") }
-                        item {
-                            RuntimeChooser(
-                                range = uiState.runtimeRange,
-                                onRangeChange = screenModel::updateRuntime
-                            )
-                        }
-
-                        item { Divider(colors) }
-                        item { SectionTitle("Minimum rating") }
-                        item {
-                            MinimumRatingChooser(
-                                rating = uiState.minimumRating,
-                                onRatingChange = screenModel::updateMinimumRating
-                            )
-                        }
-
-                        item { Divider(colors) }
-                        item { SectionTitle("Decades") }
-                        item {
-                            DecadesChooser(
-                                decades = uiState.decades,
-                                selectedDecades = uiState.selectedDecades,
-                                onDecadeTap = screenModel::toggleDecade
-                            )
-                        }
-
-                        item { Divider(colors) }
-                        item { SectionTitle("Languages") }
-                        item {
-                            MultiSelectDropdownSection(
-                                label = "Languages",
-                                options = uiState.availableLanguages,
-                                selectedValues = uiState.selectedLanguages,
-                                onToggle = screenModel::toggleLanguage
-                            )
-                        }
-
-                        uiState.errorMessage?.let { message ->
-                            item {
-                                Text(
-                                    text = message,
-                                    color = MaterialTheme.colorScheme.error,
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                            }
-                        }
-
-                        item { Spacer(modifier = Modifier.height(8.dp)) }
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        horizontal = if (compact) 12.dp else scaffold.horizontalPadding,
+                        vertical = if (compact) 10.dp else scaffold.verticalPadding
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(if (compact) 16.dp else scaffold.sectionSpacing)
+                ) {
+                    item { SectionTitle("Search source") }
+                    item {
+                        SearchSourceChooser(
+                            selected = uiState.source,
+                            onSelected = screenModel::setSource
+                        )
                     }
+
+                    if (uiState.needsSearchDepth) {
+                        item { SectionTitle("Search depth") }
+                        item {
+                            SearchDepthSection(
+                                searchDepth = uiState.searchDepth,
+                                etaText = uiState.searchDepthEtaText,
+                                onDepthChange = screenModel::setSearchDepth
+                            )
+                        }
+                    }
+
+                    item { Divider(colors) }
+                    item { SectionTitle("I want to watch…") }
+                    item {
+                        WatchIntentChooser(
+                            selected = uiState.watchIntent,
+                            onSelected = screenModel::setWatchIntent
+                        )
+                    }
+
+                    item { Divider(colors) }
+                    item { SectionTitle("Genres") }
+                    item {
+                        if (uiState.isLoadingMeta && uiState.availableGenres.isEmpty()) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        } else {
+                            GenreChooser(
+                                genres = uiState.availableGenres,
+                                states = uiState.genreStates,
+                                onGenreTap = screenModel::cycleGenre
+                            )
+                        }
+                    }
+
+                    item { Divider(colors) }
+                    item { SectionTitle("Runtime") }
+                    item {
+                        RuntimeChooser(
+                            range = uiState.runtimeRange,
+                            onRangeChange = screenModel::updateRuntime
+                        )
+                    }
+
+                    item { Divider(colors) }
+                    item { SectionTitle("Minimum rating") }
+                    item {
+                        MinimumRatingChooser(
+                            rating = uiState.minimumRating,
+                            onRatingChange = screenModel::updateMinimumRating
+                        )
+                    }
+
+                    item { Divider(colors) }
+                    item { SectionTitle("Decades") }
+                    item {
+                        DecadesChooser(
+                            decades = uiState.decades,
+                            selectedDecades = uiState.selectedDecades,
+                            onDecadeTap = screenModel::toggleDecade
+                        )
+                    }
+
+                    item { Divider(colors) }
+                    item { SectionTitle("Languages") }
+                    item {
+                        MultiSelectDropdownSection(
+                            label = "Languages",
+                            options = uiState.availableLanguages,
+                            selectedValues = uiState.selectedLanguages,
+                            onToggle = screenModel::toggleLanguage
+                        )
+                    }
+
+                    uiState.errorMessage?.let { message ->
+                        item {
+                            Text(
+                                text = message,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+
+                    item { Spacer(modifier = Modifier.height(8.dp)) }
                 }
             }
         }

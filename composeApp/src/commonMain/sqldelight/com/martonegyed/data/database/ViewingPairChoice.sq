@@ -1,0 +1,56 @@
+CREATE TABLE ViewingPairChoiceQueue (
+    mergeOperationId TEXT NOT NULL PRIMARY KEY,
+    operationId TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16)))),
+    sourceId TEXT NOT NULL,
+    targetId TEXT NOT NULL,
+    choice TEXT NOT NULL,
+    sourceSnapshot TEXT NOT NULL,
+    targetSnapshot TEXT NOT NULL,
+    payload TEXT,
+    attempted INTEGER NOT NULL DEFAULT 0,
+    issue TEXT,
+    reviewedMovieVersion INTEGER
+);
+
+get:
+SELECT * FROM ViewingPairChoiceQueue WHERE mergeOperationId=:mergeOperationId;
+
+save:
+INSERT OR REPLACE INTO ViewingPairChoiceQueue(mergeOperationId,sourceId,targetId,choice,sourceSnapshot,targetSnapshot)
+VALUES(:mergeOperationId,:sourceId,:targetId,:choice,:sourceSnapshot,:targetSnapshot);
+
+next:
+SELECT * FROM ViewingPairChoiceQueue WHERE issue IS NULL ORDER BY mergeOperationId LIMIT 1;
+
+pending:
+SELECT * FROM ViewingPairChoiceQueue WHERE issue IS NULL ORDER BY mergeOperationId;
+
+freeze:
+UPDATE ViewingPairChoiceQueue SET payload=:payload WHERE mergeOperationId=:mergeOperationId AND payload IS NULL;
+
+markAttempted:
+UPDATE ViewingPairChoiceQueue SET attempted=1 WHERE mergeOperationId=:mergeOperationId;
+
+block:
+UPDATE ViewingPairChoiceQueue SET issue=:issue WHERE mergeOperationId=:mergeOperationId;
+
+remove:
+DELETE FROM ViewingPairChoiceQueue WHERE mergeOperationId=:mergeOperationId;
+
+countPending:
+SELECT count(*) FROM ViewingPairChoiceQueue WHERE issue IS NULL;
+
+countBlocked:
+SELECT count(*) FROM ViewingPairChoiceQueue WHERE issue IS NOT NULL;
+
+blocked:
+SELECT * FROM ViewingPairChoiceQueue WHERE issue IS NOT NULL ORDER BY mergeOperationId;
+
+replaceReview:
+UPDATE ViewingPairChoiceQueue SET operationId=lower(hex(randomblob(16))), choice=:choice,
+    sourceSnapshot=:sourceSnapshot, targetSnapshot=:targetSnapshot, reviewedMovieVersion=:reviewedMovieVersion,
+    payload=NULL, attempted=0, issue=NULL WHERE mergeOperationId=:mergeOperationId;
+
+removeReconciledPair:
+DELETE FROM ViewingPairChoiceQueue WHERE (attempted=0 OR issue IS NOT NULL)
+AND ((sourceId=:firstId AND targetId=:secondId) OR (sourceId=:secondId AND targetId=:firstId));

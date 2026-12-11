@@ -5,7 +5,7 @@ import java.io.FileInputStream
 
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
-    alias(libs.plugins.androidApplication)
+    alias(libs.plugins.androidMultiplatformLibrary)
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.buildkonfig)
@@ -19,9 +19,26 @@ if (localPropertiesFile.exists()) {
     localProperties.load(FileInputStream(localPropertiesFile))
 }
 val tmdbKey: String? = localProperties.getProperty("TMDB_API_KEY")
+val supabaseUrl = localProperties.getProperty("SUPABASE_URL", "").trim().removeSuffix("/")
+val supabasePublishableKey = localProperties.getProperty("SUPABASE_PUBLISHABLE_KEY", "").trim()
+require(supabaseUrl.isEmpty() == supabasePublishableKey.isEmpty()) {
+    "Set both SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY, or leave both unset for guest-only builds."
+}
+if (supabaseUrl.isNotEmpty()) {
+    require(Regex("https://[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?").matches(supabaseUrl)) {
+        "SUPABASE_URL must be an HTTPS project origin without a path, query, or credentials."
+    }
+    require(Regex("sb_publishable_[A-Za-z0-9_-]+").matches(supabasePublishableKey)) {
+        "SUPABASE_PUBLISHABLE_KEY must be a publishable key. Secret, service-role, and legacy JWT keys are not accepted."
+    }
+}
 
 kotlin {
-    androidTarget {
+    android {
+        namespace = "com.martonegyed"
+        compileSdk = libs.versions.android.compileSdk.get().toInt()
+        minSdk = libs.versions.android.minSdk.get().toInt()
+        androidResources.enable = true
         compilerOptions {
             jvmTarget.set(JvmTarget.JVM_11)
         }
@@ -41,12 +58,13 @@ kotlin {
 
     sourceSets {
         androidMain.dependencies {
-            implementation(libs.compose.uiToolingPreview)
-            implementation(libs.androidx.activity.compose)
             implementation(libs.sqldelight.android)
             implementation(libs.ktor.client.okhttp)
         }
         commonMain.dependencies {
+            implementation(libs.supabase.auth)
+            implementation(libs.supabase.postgrest)
+            implementation(libs.supabase.realtime)
             implementation(libs.kotlinx.datetime)
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)
@@ -82,6 +100,7 @@ kotlin {
         }
 
         iosMain.dependencies {
+            implementation(libs.settings)
             implementation(libs.sqldelight.native)
             implementation(libs.ktor.client.darwin)
             implementation(libs.kermit)
@@ -99,6 +118,7 @@ kotlin {
 
         val desktopMain by getting {
             dependencies {
+                implementation(libs.jna.platform)
                 implementation(compose.desktop.currentOs)
                 implementation(libs.sqldelight.sqlite.driver)
                 implementation(libs.ktor.client.java)
@@ -110,42 +130,13 @@ kotlin {
     }
 }
 
-android {
-    namespace = "com.martonegyed"
-    compileSdk = libs.versions.android.compileSdk.get().toInt()
-
-    defaultConfig {
-        applicationId = "com.martonegyed"
-        minSdk = libs.versions.android.minSdk.get().toInt()
-        targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "1.0"
-    }
-    packaging {
-        resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
-        }
-    }
-    buildTypes {
-        getByName("release") {
-            isMinifyEnabled = false
-        }
-    }
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
-    }
-}
-
-dependencies {
-    debugImplementation(libs.compose.uiTooling)
-}
-
 buildkonfig {
     packageName = "com.martonegyed"
 
     defaultConfigs {
         buildConfigField(com.codingfeline.buildkonfig.compiler.FieldSpec.Type.STRING, "TMDB_API_KEY", tmdbKey)
+        buildConfigField(com.codingfeline.buildkonfig.compiler.FieldSpec.Type.STRING, "SUPABASE_URL", supabaseUrl)
+        buildConfigField(com.codingfeline.buildkonfig.compiler.FieldSpec.Type.STRING, "SUPABASE_PUBLISHABLE_KEY", supabasePublishableKey)
     }
 }
 

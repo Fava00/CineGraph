@@ -1,0 +1,3 @@
+ALTER TABLE FilmIdentityDecision ADD COLUMN frozenRequest TEXT;
+ALTER TABLE FilmIdentityDecision ADD COLUMN attempted INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE FilmIdentityDecision ADD COLUMN issue TEXT;

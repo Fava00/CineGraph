@@ -1,0 +1,25 @@
+CREATE TABLE BackupMergeSession (
+    id INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
+    version INTEGER NOT NULL,
+    state TEXT NOT NULL
+);
+
+CREATE TABLE BackupMergeRecord (
+    kind TEXT NOT NULL,
+    recordKey TEXT NOT NULL,
+    stableId TEXT,
+    movieKey TEXT,
+    listKey TEXT,
+    payload TEXT NOT NULL,
+    PRIMARY KEY(kind, recordKey),
+    UNIQUE(kind, stableId)
+);
+
+CREATE TABLE BackupMergeReview (
+    kind TEXT NOT NULL,
+    recordKey TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    decision TEXT,
+    PRIMARY KEY(kind, recordKey),
+    FOREIGN KEY(kind, recordKey) REFERENCES BackupMergeRecord(kind, recordKey) ON DELETE CASCADE
+);

@@ -1,0 +1,17 @@
+CREATE TABLE ViewingResolutionQueue (
+    recordKey TEXT NOT NULL PRIMARY KEY,
+    operationId TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+    copyId TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+    payload TEXT
+);
+CREATE TABLE ViewingLogAlias (
+    retiredId TEXT NOT NULL PRIMARY KEY,
+    canonicalId TEXT NOT NULL
+);
+
+CREATE TABLE ViewingAutoAttempt (recordKey TEXT NOT NULL PRIMARY KEY);
+
+UPDATE ViewingSyncControl SET revision=0;
+UPDATE ViewingSyncRecord SET state='queued' WHERE state='blocked';
+
+CREATE TABLE ViewingAppliedResolution (revision INTEGER NOT NULL PRIMARY KEY);

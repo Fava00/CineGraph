@@ -1,3 +1,5 @@
+@file:Suppress("DestructuringDeclaration")
+
 package com.martonegyed.data.local.transfer
 
 import com.martonegyed.data.local.catalog.MovieMetadataWriter
@@ -10,6 +12,7 @@ import com.martonegyed.domain.model.MovieLogRules
 
 import com.martonegyed.core.AppLogger
 import com.martonegyed.data.database.CineGraphDatabase
+import com.martonegyed.data.database.FindCsvFilmCandidates
 import com.martonegyed.data.database.MovieLogEntity
 import com.martonegyed.data.remote.TmdbApiService
 import com.martonegyed.domain.repository.ImportPhase
@@ -24,20 +27,24 @@ import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.dsl.module
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.ExperimentalTime
 
 class DataSyncManager(
     private val database: CineGraphDatabase,
     private val api: TmdbApiService,
-    dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val metadataWriter: MovieMetadataWriter = MovieMetadataWriter(database),
-    private val onUnmatched: () -> Unit = {}
+    private val onUnmatched: () -> Unit = {},
+    parentJob: kotlinx.coroutines.Job? = null
 ) {
-    private val job = SupervisorJob()
+    private val job = SupervisorJob(parentJob)
     private val suggestionSearchCache = TmdbSuggestionSearchCache(database)
-    private val scope = CoroutineScope(job + dispatcher)
+    internal val filmReviews = CsvFilmReviewStore(database, dispatcher)
+    private val scope = CoroutineScope(job + dispatcher + com.martonegyed.data.remote.TmdbBulkRequest)
 
     val phase = MutableStateFlow(ImportPhase.IDLE)
     val importedCount = MutableStateFlow(0)
@@ -45,6 +52,7 @@ class DataSyncManager(
     val enrichedCount = MutableStateFlow(0)
     val enrichedTotal = MutableStateFlow(0)
     val lastMessage = MutableStateFlow<String?>(null)
+    val lastError = MutableStateFlow<String?>(null)
 
     val hasPendingEnrichment = MutableStateFlow(false)
 
@@ -56,6 +64,7 @@ class DataSyncManager(
 
         if (!phase.compareAndSet(ImportPhase.IDLE, ImportPhase.IMPORTING)) return false
 
+        lastError.value = null
         scope.launch {
             try {
                 importedTotal.value = stagedMovies.size
@@ -64,9 +73,9 @@ class DataSyncManager(
 
 
                 database.movieEntityQueries.transaction {
-
+                    val insertedInImport = mutableSetOf<Long>()
                     for (staged in stagedMovies) {
-                        importSingleMovie(staged)
+                        importSingleMovie(staged, insertedInImport)
                         importedCount.value += 1
                     }
                 }
@@ -89,6 +98,7 @@ class DataSyncManager(
                 )
                 phase.value = ImportPhase.IDLE
                 lastMessage.value = "Error during import/enrich: ${e.message}"
+                lastError.value = "Import could not finish. Check your files and connection, then try again."
             }
         }
         return true
@@ -98,6 +108,7 @@ class DataSyncManager(
         if (!phase.compareAndSet(ImportPhase.IDLE, ImportPhase.ENRICHING)) return false
         importedCount.value = 0
         importedTotal.value = 0
+        lastError.value = null
         scope.launch {
             try {
                 lastMessage.value = "Retrying previously unmatched TMDb movies..."
@@ -110,16 +121,77 @@ class DataSyncManager(
                 AppLogger.exception("DataSyncManager", e, "retryUnmatchedMovies failed")
                 phase.value = ImportPhase.IDLE
                 lastMessage.value = "Unmatched retry failed: ${e.message}"
+                lastError.value = "TMDB matching could not finish. Your films are still saved locally."
             }
         }
         return true
     }
 
-    private fun importSingleMovie(staged: StagedMovie) {
+    private fun importSingleMovie(staged: StagedMovie, insertedInImport: MutableSet<Long>) {
+        val match = database.matchCsvFilm(staged.importKey())
+        if (match.needsReview) {
+            filmReviews.hold(staged)
+            return
+        }
+        val matching = match.matching
+        val uri = staged.letterboxdUri?.takeIf { it.isNotBlank() }
+        val imdb = staged.imdbId?.takeIf { it.isNotBlank() }
+        if (matching != null && (uri != null && matching.letterboxdUri.isNullOrBlank() ||
+                imdb != null && matching.imdbId.isNullOrBlank())) {
+            database.movieEntityQueries.fillMissingCsvFilmIds(
+                uri = uri, imdb = imdb, id = matching.id
+            )
+        }
+        applyMovie(staged, matching, insertedInImport)
+    }
+
+    internal suspend fun resolveFilmReview(shown: CsvFilmReview, match: CsvFilmMatch, choice: CsvFilmChoice) {
+        check(phase.compareAndSet(ImportPhase.IDLE, ImportPhase.IMPORTING)) { "Wait for the current import to finish." }
+        val needsEnrichment = try {
+            withContext(dispatcher) {
+                database.transactionWithResult {
+                    check(filmReviews.get(shown.id) == shown) { "This import entry has already changed." }
+                    if (choice == CsvFilmChoice.Skip) {
+                        filmReviews.remove(shown)
+                        return@transactionWithResult false
+                    }
+                    val current = database.matchCsvFilm(shown.movie.importKey())
+                    val target = when (choice) {
+                        is CsvFilmChoice.UseFilm -> {
+                            val previous = match.candidates.singleOrNull { it.stableId == choice.stableId }
+                            val selected = current.candidates.singleOrNull { it.stableId == choice.stableId }
+                            check(selected != null && previous != null && selected.id == previous.id &&
+                                selected.name == previous.name && selected.year == previous.year &&
+                                selected.letterboxdUri == previous.letterboxdUri && selected.imdbId == previous.imdbId &&
+                                selected.tmdbId == previous.tmdbId) { "The film changed. Review the current matches and try again." }
+                            selected
+                        }
+                        CsvFilmChoice.AddSeparate -> {
+                            check(match.canAddSeparate && current.canAddSeparate) { "These identifiers are now in use. Review the current matches." }
+                            null
+                        }
+                        CsvFilmChoice.Skip -> error("A skipped entry cannot be imported.")
+                    }
+                    applyMovie(shown.movie, target)
+                    filmReviews.remove(shown)
+                    target?.tmdbId == null
+                }
+            }
+        } finally {
+            phase.value = ImportPhase.IDLE
+        }
+        if (needsEnrichment) startImportAndEnrich(emptyList())
+    }
+
+    private fun applyMovie(
+        staged: StagedMovie,
+        existingMovie: FindCsvFilmCandidates?,
+        insertedInImport: MutableSet<Long> = mutableSetOf()
+    ) {
         val name = staged.name
         val year = staged.year.toLong()
-        val uri = staged.letterboxdUri
-        val imdb = staged.imdbId
+        val uri = staged.letterboxdUri?.takeIf { it.isNotBlank() }
+        val imdb = staged.imdbId?.takeIf { it.isNotBlank() }
         val addedDate = staged.addedDate
         val logs = staged.logs
         val inWatchlist = if (staged.inWatchlist) 1L else 0L
@@ -127,13 +199,6 @@ class DataSyncManager(
             it.source.marksWatched || it.watchedDate != null || it.loggedDate != null || it.rating != null || it.review != null
         }
         val isWatchedFlag = if (staged.isWatched || hasAnyLog) 1L else 0L
-
-        val existingMovie = database.movieEntityQueries.getMovieByUniqueData(
-            uri = uri,
-            imdb = imdb,
-            name = name,
-            year = year
-        ).executeAsOneOrNull()
 
         val movieId: Long = if (existingMovie != null) {
             val mergedWatched = if (existingMovie.isWatched == 1L || isWatchedFlag == 1L) 1L else 0L
@@ -192,8 +257,12 @@ class DataSyncManager(
             database.movieEntityQueries.getLastInsertId().executeAsOne()
         }
 
-        val storedLogs = database.movieEntityQueries.getLogsForMovie(movieId).executeAsList().toMutableList()
-        reconcileImportedLogs(database, storedLogs)
+        val movieStableId = database.accountSetupQueries.backupMovieStableId(movieId).executeAsOne()
+        val protectedCopies = database.accountSetupQueries.guestMergeMappedLogsForMovie(movieStableId).executeAsList().toSet()
+        val storedLogs = database.movieEntityQueries.getLogsForMovie(movieId).executeAsList()
+            .filterNot { it.stableId in protectedCopies }.toMutableList()
+        val ratingReviews = CsvRatingReviewStore(database)
+        reconcileImportedLogs(database, storedLogs, insertedInImport, ratingReviews)
         for (rawLog in logs.sortedBy { when (it.source) {
             com.martonegyed.domain.model.CsvImportType.WATCHED -> 2
             com.martonegyed.domain.model.CsvImportType.RATINGS -> 1
@@ -202,16 +271,13 @@ class DataSyncManager(
             val sourceType = rawLog.source.name
             val watchedDate = MovieLogRules.dateOrNull(rawLog.watchedDate)
             val loggedDate = MovieLogRules.dateOrNull(rawLog.loggedDate)
-            val rating = MovieLogRules.ratingOrNull(rawLog.rating)
+            val incomingRating = MovieLogRules.ratingOrNull(rawLog.rating)
             val ratedDate = MovieLogRules.dateOrNull(rawLog.ratedDate)
             val review = rawLog.review?.ifBlank { null }
 
-            if (!rawLog.source.marksWatched && watchedDate == null && rating == null && review == null) continue
+            if (!rawLog.source.marksWatched && watchedDate == null && incomingRating == null && review == null) continue
             if (sourceType == "WATCHED" && storedLogs.any { it.sourceType != "WATCHED" }) continue
             val sameDay = watchedDate?.let { date -> storedLogs.firstOrNull { it.watchedDate == date } }
-            require(sameDay == null || sameDay.sourceType == sourceType || rating == null || sameDay.rating == null || sameDay.rating == rating) {
-                "Different ratings for $name on $watchedDate. Resolve the conflicting source rows before importing."
-            }
             val watchedFallback = if (sourceType == "WATCHED") storedLogs.firstOrNull {
                 it.sourceType == "WATCHED" && it.watchedDate == null && it.rating == null && it.review.isNullOrBlank()
             } else null
@@ -219,7 +285,20 @@ class DataSyncManager(
                 it.sourceType == sourceType && it.watchedDate == watchedDate && it.loggedDate == loggedDate
             }.minByOrNull { it.id }
 
-            if (existingLog != null) {
+            val ratingTarget = existingLog ?: ratedDate?.takeIf { sourceType == "RATINGS" && watchedDate == null }?.let { date ->
+                storedLogs.singleOrNull { it.watchedDate == date }
+            }
+            if (incomingRating != null && ratingTarget?.rating != null && ratingTarget.rating != incomingRating) {
+                ratingReviews.hold(ratingTarget, ImportedRating(incomingRating, watchedDate, ratedDate, review))
+                continue
+            }
+
+            val standaloneConflict = if (incomingRating != null && watchedDate != null && existingLog?.rating == null) {
+                storedLogs.singleOrNull { it.isStandaloneImportedRating && it.ratedDate == watchedDate && it.rating != null }
+                    ?.takeIf { it.rating != incomingRating || (existingLog != null && ratingReviews.hasPair(existingLog, it)) }
+            } else null
+            val rating = incomingRating.takeIf { standaloneConflict == null }
+            val savedLog = if (existingLog != null) {
                 val mergedWatchedDate = watchedDate ?: existingLog.watchedDate
                 val mergedLoggedDate = loggedDate ?: existingLog.loggedDate
                 val mergedRating = rating ?: existingLog.rating
@@ -242,12 +321,14 @@ class DataSyncManager(
                 if (updateRatingDate) {
                     database.movieEntityQueries.setLogRatingDate(ratedDate, existingLog.id)
                 }
-                storedLogs[storedLogs.indexOfFirst { it.id == existingLog.id }] = existingLog.copy(
+                val updated = existingLog.copy(
                     watchedDate = mergedWatchedDate, loggedDate = mergedLoggedDate, rating = mergedRating,
                     review = mergedReview, sourceType = mergedSource,
                     ratedDate = if (updateRatingDate) ratedDate else existingLog.ratedDate
                 )
+                storedLogs[storedLogs.indexOfFirst { it.id == existingLog.id }] = updated
                 if (mergedWatchedDate != existingLog.watchedDate) storedLogs.sortWith(importedLogOrder)
+                updated
             } else {
                 database.movieEntityQueries.insertMovieLog(
                     movieId = movieId,
@@ -259,15 +340,22 @@ class DataSyncManager(
                     sourceType = sourceType
                 )
                 val inserted = database.movieEntityQueries.getLastInsertedMovieLog().executeAsOne()
-                if (ratedDate != null) {
-                    database.movieEntityQueries.setLogRatingDate(ratedDate, inserted.id)
+                insertedInImport.add(inserted.id)
+                val savedRatedDate = ratedDate.takeIf { standaloneConflict == null }
+                if (savedRatedDate != null) {
+                    database.movieEntityQueries.setLogRatingDate(savedRatedDate, inserted.id)
                 }
-                storedLogs.add(inserted.copy(ratedDate = ratedDate))
+                val updated = inserted.copy(ratedDate = savedRatedDate)
+                storedLogs.add(updated)
                 storedLogs.sortWith(importedLogOrder)
+                updated
+            }
+            if (standaloneConflict != null && incomingRating != null && standaloneConflict.rating != incomingRating) {
+                ratingReviews.holdStandalone(savedLog, standaloneConflict, ImportedRating(incomingRating, watchedDate, ratedDate, null))
             }
         }
-        reconcileImportedLogs(database, storedLogs)
-        recomputeRewatchFlags(storedLogs)
+        reconcileImportedLogs(database, storedLogs, insertedInImport, ratingReviews)
+        if (protectedCopies.isEmpty()) recomputeRewatchFlags(storedLogs) else recomputeRewatchFlags(movieId)
 
     }
 
@@ -400,13 +488,14 @@ class DataSyncManager(
                 lastMessage.value = "Processed $processed / $allToEnrich (matched $matched, retry later $retryable)"
             }
 
-            delay(500)
+            delay(500.milliseconds)
         }
         val remaining = if (includeUnmatched) {
             database.movieEntityQueries.countUnmatchedMoviesToEnrich().executeAsOne()
         } else {
             database.movieEntityQueries.countMoviesToEnrich().executeAsOne()
         }
+        lastError.value = if (retryable > 0) "$retryable films could not load their TMDB details. Unfinished work is saved for retry." else null
         lastMessage.value = if (remaining == 0L) {
             if (includeUnmatched) "Unmatched TMDb retry finished; all movies matched" else "Import and enrichment finished"
         } else {

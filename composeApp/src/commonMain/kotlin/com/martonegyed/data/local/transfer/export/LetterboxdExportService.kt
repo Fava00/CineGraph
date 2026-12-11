@@ -108,9 +108,7 @@ class LetterboxdExportService(
             movies.filter { it.isWatched == 1L }.forEach { movie ->
                 val firstSeenDate = logsByMovie[movie.id]
                     .orEmpty()
-                    .mapNotNull { it.watchedDate }
-                    .sorted()
-                    .firstOrNull()
+                    .mapNotNull { it.watchedDate }.minOrNull()
                     .orEmpty()
 
                 add(

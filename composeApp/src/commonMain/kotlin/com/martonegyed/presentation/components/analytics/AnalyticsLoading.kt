@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import com.martonegyed.presentation.components.common.*
 import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
 fun <T> rememberAnalyticsResult(state: T, ready: Boolean): T? {
@@ -37,7 +38,7 @@ fun AnalyticsRefreshIndicator(updating: Boolean, modifier: Modifier = Modifier) 
     LaunchedEffect(updating) {
         visible = false
         if (updating) {
-            delay(150)
+            delay(150.milliseconds)
             visible = true
         }
     }
@@ -57,8 +58,10 @@ fun AnalyticsHeroSkeleton(vertical: Boolean = false) {
 fun StatisticsLoadingContent(expanded: Boolean, padding: PaddingValues) {
     Row(Modifier.fillMaxSize()) {
         if (expanded) Box(Modifier.width(240.dp).padding(16.dp)) { AnalyticsHeroSkeleton(vertical = true) }
-        LazyColumn(Modifier.weight(1f), contentPadding = padding,
-            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        LazyColumn(
+            Modifier.weight(1f), contentPadding = padding,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
             if (!expanded) item { AnalyticsHeroSkeleton() }
             item { SkeletonCard(height = 200.dp, layout = SkeletonLayout.FILTER) }
             items(6) { SkeletonCard(height = 100.dp, layout = SkeletonLayout.RANKING) }
@@ -68,8 +71,10 @@ fun StatisticsLoadingContent(expanded: Boolean, padding: PaddingValues) {
 
 @Composable
 fun WrappedLoadingContent(padding: PaddingValues) {
-    LazyColumn(Modifier.widthIn(max = 1200.dp).fillMaxWidth(), contentPadding = padding,
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    LazyColumn(
+        Modifier.widthIn(max = 1200.dp).fillMaxWidth(), contentPadding = padding,
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
         item { AnalyticsHeroSkeleton() }
         item { SkeletonShape(Modifier.fillMaxWidth(0.45f).height(12.dp)) }
         item { SkeletonCard(height = 260.dp, layout = SkeletonLayout.PEOPLE) }
@@ -84,8 +89,10 @@ fun WrappedLoadingContent(padding: PaddingValues) {
 
 @Composable
 fun CalendarGridSkeleton(modifier: Modifier = Modifier) {
-    Column(modifier.clearAndSetSemantics { contentDescription = "Loading calendar" },
-        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(
+        modifier.clearAndSetSemantics { contentDescription = "Loading calendar" },
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
         repeat(5) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 repeat(7) { SkeletonShape(Modifier.weight(1f).aspectRatio(0.66f)) }

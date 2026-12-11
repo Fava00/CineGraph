@@ -1,7 +1,6 @@
 package com.martonegyed.presentation.screens.yearinreview
 
-import cafe.adriel.voyager.core.model.ScreenModel
-import cafe.adriel.voyager.core.model.screenModelScope
+import com.martonegyed.presentation.account.LibraryScreenModel
 import com.martonegyed.core.ui.languageDisplayName
 import com.martonegyed.presentation.analytics.AnalyticsFilters
 import com.martonegyed.domain.model.Movie
@@ -24,7 +23,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.LocalDate
-import kotlin.collections.emptyList
 
 private data class WrappedYear(val year: Int?) : AnalyticsCacheKey<YearInReviewState> {
     override fun dependencies(source: AnalyticsSnapshot): Any = AnalyticsFilters.filterMoviesByYear(source.viewings, year)
@@ -33,8 +31,9 @@ private data class WrappedYear(val year: Int?) : AnalyticsCacheKey<YearInReviewS
 class YearInReviewScreenModel(
     private val analyticsRepository: AnalyticsRepository,
     private val calculationDispatcher: CoroutineDispatcher = Dispatchers.Default,
-    private val resultCache: AnalyticsResultCache = AnalyticsResultCache()
-) : ScreenModel {
+    private val resultCache: AnalyticsResultCache = AnalyticsResultCache(),
+    parentJob: kotlinx.coroutines.Job? = null
+) : LibraryScreenModel(parentJob) {
     private val _state = MutableStateFlow(YearInReviewState())
     val state = _state.asStateFlow()
     private var snapshot: AnalyticsSnapshot? = null
@@ -53,6 +52,7 @@ class YearInReviewScreenModel(
     }
 
     override fun onDispose() {
+        super.onDispose()
         observationJob?.cancel()
         observationJob = null
         calculationJob?.cancel()

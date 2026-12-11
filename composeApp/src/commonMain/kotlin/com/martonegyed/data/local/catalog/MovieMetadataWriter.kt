@@ -146,6 +146,7 @@ class MovieMetadataWriter(private val database: CineGraphDatabase) {
                 }
             }
         }
+        database.tmdbEnrichmentQueries.markComplete(tmdbId.toString(), savedId)
         savedId
     }
 }

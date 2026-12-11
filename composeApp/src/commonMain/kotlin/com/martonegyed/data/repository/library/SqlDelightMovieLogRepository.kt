@@ -3,6 +3,8 @@ package com.martonegyed.data.repository.library
 import com.martonegyed.data.database.CineGraphDatabase
 import com.martonegyed.domain.model.ManualMovieLog
 import com.martonegyed.domain.model.MovieLogRules
+import com.martonegyed.domain.model.MovieLog
+import com.martonegyed.data.database.MovieLogEntity
 import com.martonegyed.domain.repository.AnalyticsRepository
 import com.martonegyed.domain.repository.MovieLogRepository
 import kotlinx.coroutines.CoroutineDispatcher
@@ -67,7 +69,7 @@ class SqlDelightMovieLogRepository(
         analyticsRepository.invalidate()
     }
 
-    override suspend fun updateLog(movieId: Long, logId: Long, log: ManualMovieLog) = withContext(dispatcher) {
+    override suspend fun updateLog(movieId: Long, logId: Long, log: ManualMovieLog, expected: MovieLog?) = withContext(dispatcher) {
         val watchedDate = MovieLogRules.dateOrNull(log.watchedDate)
         val rating = MovieLogRules.ratingOrNull(log.rating)
         val ratedDate = if (rating == null) null else MovieLogRules.dateOrNull(log.ratedDate)
@@ -76,6 +78,7 @@ class SqlDelightMovieLogRepository(
         queries.transaction {
             val logs = queries.getLogsForMovie(movieId).executeAsList()
             val existing = requireNotNull(logs.singleOrNull { it.id == logId }) { "This log is no longer available." }
+            requireUnchanged(existing, expected)
             require(watchedDate == null || logs.none { it.id != logId && it.watchedDate == watchedDate }) {
                 "Another viewing already exists on this date. Choose a different date."
             }
@@ -84,22 +87,33 @@ class SqlDelightMovieLogRepository(
             queries.updateMovieLog(watchedDate, existing.loggedDate, rating, review, existing.isRewatch, source, logId)
             queries.setLogRatingDate(if (rating == null) null else ratedDate, logId)
             if (!ratingOnly || watchedDate != null) {
-                queries.updateWatchedFromLogs(movieId)
+                updateWatchedFromLogs(movieId)
             }
             updateRewatches(movieId)
         }
         analyticsRepository.invalidate()
     }
 
-    override suspend fun deleteLog(movieId: Long, logId: Long) = withContext(dispatcher) {
+    override suspend fun deleteLog(movieId: Long, logId: Long, expected: MovieLog?) = withContext(dispatcher) {
         val queries = database.movieEntityQueries
         queries.transaction {
-            require(queries.getLogsForMovie(movieId).executeAsList().any { it.id == logId }) { "This log is no longer available." }
+            val existing = requireNotNull(queries.getLogsForMovie(movieId).executeAsList().singleOrNull { it.id == logId }) { "This log is no longer available." }
+            requireUnchanged(existing, expected)
             queries.deletePersonalMovieLog(logId, movieId)
-            queries.updateWatchedFromLogs(movieId)
+            updateWatchedFromLogs(movieId)
             updateRewatches(movieId)
         }
         analyticsRepository.invalidate()
+    }
+
+    private fun requireUnchanged(existing: MovieLogEntity, expected: MovieLog?) {
+        if (expected == null) return
+        require(existing.id == expected.id && existing.stableId == expected.stableId &&
+            existing.watchedDate == expected.watchedDate && existing.rating == expected.rating &&
+            existing.review == expected.review && existing.ratedDate == expected.ratedDate &&
+            existing.sourceType == expected.sourceType && existing.createdAt == expected.createdAt) {
+            "This log changed on another device. Close this dialog and review the latest version before trying again."
+        }
     }
 
     override suspend fun removeMovie(movieId: Long) = withContext(dispatcher) {
@@ -109,6 +123,14 @@ class SqlDelightMovieLogRepository(
             queries.deletePersonalMovie(movieId)
         }
         analyticsRepository.invalidate()
+    }
+
+    private fun updateWatchedFromLogs(movieId: Long) {
+        val stableId = database.accountSetupQueries.backupMovieStableId(movieId).executeAsOne()
+        val key = "movie:$stableId"
+        val hadMarker = database.viewingSyncQueries.removed(key).executeAsOne() > 0
+        database.movieEntityQueries.updateWatchedFromLogs(movieId)
+        if (!hadMarker) database.viewingResolutionQueries.clearDeletion(key)
     }
 
     private fun updateRewatches(movieId: Long) {

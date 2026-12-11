@@ -1,0 +1,18 @@
+CREATE TABLE AccountFilmMergeDecision (
+    operationId TEXT NOT NULL PRIMARY KEY,
+    snapshot TEXT NOT NULL,
+    metadataChoice TEXT NOT NULL,
+    creditsChoice TEXT NOT NULL,
+    viewingChoice TEXT NOT NULL,
+    watchlistChoice TEXT
+);
+
+get:
+SELECT * FROM AccountFilmMergeDecision WHERE operationId=:operationId;
+
+save:
+INSERT OR REPLACE INTO AccountFilmMergeDecision(operationId,snapshot,metadataChoice,creditsChoice,viewingChoice,watchlistChoice)
+VALUES(:operationId,:snapshot,:metadataChoice,:creditsChoice,:viewingChoice,:watchlistChoice);
+
+remove:
+DELETE FROM AccountFilmMergeDecision WHERE operationId=:operationId;

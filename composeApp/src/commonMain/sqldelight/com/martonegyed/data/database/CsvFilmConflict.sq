@@ -1,0 +1,19 @@
+CREATE TABLE CsvFilmConflict (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    payload TEXT NOT NULL UNIQUE
+);
+
+hold:
+INSERT OR IGNORE INTO CsvFilmConflict(payload) VALUES (?);
+
+pending:
+SELECT * FROM CsvFilmConflict ORDER BY id;
+
+get:
+SELECT * FROM CsvFilmConflict WHERE id=?;
+
+remove:
+DELETE FROM CsvFilmConflict WHERE id=?;
+
+clear:
+DELETE FROM CsvFilmConflict;

@@ -1,0 +1,5 @@
+[functions.account-deletion-status]
+verify_jwt = false
+
+[functions.refresh-movie-catalog]
+verify_jwt = false

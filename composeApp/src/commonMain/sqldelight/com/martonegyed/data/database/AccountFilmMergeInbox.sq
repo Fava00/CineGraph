@@ -1,0 +1,214 @@
+CREATE TABLE AccountFilmMergeInbox (
+    operationId TEXT NOT NULL PRIMARY KEY,
+    payload TEXT NOT NULL,
+    viewingSeen INTEGER NOT NULL DEFAULT 0,
+    watchlistSeen INTEGER NOT NULL DEFAULT 0,
+    applied INTEGER NOT NULL DEFAULT 0
+);
+
+get:
+SELECT * FROM AccountFilmMergeInbox WHERE operationId=:operationId;
+
+held:
+SELECT * FROM AccountFilmMergeInbox WHERE applied=0 ORDER BY operationId;
+
+appliedPayloads:
+SELECT payload FROM AccountFilmMergeInbox WHERE applied=1;
+
+insert:
+INSERT OR IGNORE INTO AccountFilmMergeInbox(operationId,payload) VALUES(:operationId,:payload);
+
+seenViewing:
+UPDATE AccountFilmMergeInbox SET viewingSeen=1 WHERE operationId=:operationId;
+
+seenWatchlist:
+UPDATE AccountFilmMergeInbox SET watchlistSeen=1 WHERE operationId=:operationId;
+
+markApplied:
+UPDATE AccountFilmMergeInbox SET applied=1 WHERE operationId=:operationId;
+
+relink:
+UPDATE WatchlistIdentity SET remoteId=:targetId WHERE remoteId=:sourceId AND movieStableId=:localId;
+
+applyState:
+UPDATE LibraryMovieEntity SET isWatched=:isWatched, inWatchlist=:inWatchlist, addedDate=:addedDate WHERE movieId=:movieId;
+
+moveLogs:
+UPDATE MovieLogEntity SET movieId=:targetId WHERE movieId=:sourceId;
+
+moveViewingRecords:
+UPDATE ViewingSyncRecord SET movieStableId=:targetId WHERE movieStableId=:sourceId;
+
+moveRatingRecords:
+UPDATE RatingOnlySyncRecord SET movieStableId=:targetId WHERE movieStableId=:sourceId;
+
+moveViewingChanges:
+UPDATE ViewingMutationDirty SET movieStableId=:targetId WHERE movieStableId=:sourceId;
+
+moveWatchlistChange:
+UPDATE WatchlistDirty SET movieStableId=:targetId WHERE movieStableId=:sourceId;
+
+removeSourceIdentity:
+DELETE FROM WatchlistIdentity WHERE remoteId=:sourceId AND movieStableId=:localId;
+
+removeSourceVersion:
+DELETE FROM WatchlistRemoteState WHERE movieStableId=:localId;
+
+removeSourceMovie:
+DELETE FROM MovieEntity WHERE id=:movieId;
+
+pairApprovals:
+SELECT count(*) FROM IdentityReviewApproval WHERE localId IN (:sourceLocal, :targetLocal)
+OR remoteId IN (:sourceRemote, :targetRemote);
+
+mergeableReferences:
+SELECT count(*) FROM MovieEntity s JOIN MovieEntity t ON t.id=:targetId WHERE s.id=:sourceId
+AND NOT EXISTS (SELECT 1 FROM RecoveryMoviePersonEntity p WHERE p.movieId=s.id)
+AND NOT EXISTS (SELECT 1 FROM BackupMovieDecision b WHERE b.localStableId=s.stableId)
+AND NOT EXISTS (SELECT 1 FROM OutgoingFilmReviewChoice)
+AND ((SELECT count(*) FROM TmdbEnrichmentState e WHERE e.movieStableId=s.stableId)=0 OR (SELECT count(*) FROM TmdbEnrichmentState e WHERE e.movieStableId=t.stableId)=0)
+AND ((SELECT count(*) FROM TmdbSuggestionCache c WHERE c.movieId=s.id)=0 OR (SELECT count(*) FROM TmdbSuggestionCache c WHERE c.movieId=t.id)=0);
+
+clearTargetCredits:
+DELETE FROM MoviePersonEntity WHERE movieId=:movieId;
+
+mergeableSource:
+SELECT count(*) FROM MovieEntity s JOIN MovieEntity t ON t.id=:targetId WHERE s.id=:sourceId
+AND (s.posterPath IS NULL OR t.posterPath IS NULL OR s.posterPath=t.posterPath)
+AND (s.backdropPath IS NULL OR t.backdropPath IS NULL OR s.backdropPath=t.backdropPath)
+AND (s.overview IS NULL OR t.overview IS NULL OR s.overview=t.overview)
+AND (s.runtimeMinutes IS NULL OR t.runtimeMinutes IS NULL OR s.runtimeMinutes=t.runtimeMinutes)
+AND (s.tagline IS NULL OR t.tagline IS NULL OR s.tagline=t.tagline)
+AND (s.originalTitle IS NULL OR t.originalTitle IS NULL OR s.originalTitle=t.originalTitle)
+AND (s.originalLanguage IS NULL OR t.originalLanguage IS NULL OR s.originalLanguage=t.originalLanguage)
+AND (s.budget IS NULL OR t.budget IS NULL OR s.budget=t.budget)
+AND (s.revenue IS NULL OR t.revenue IS NULL OR s.revenue=t.revenue)
+AND (s.genres IS NULL OR t.genres IS NULL OR s.genres=t.genres)
+AND (s.hungarianTitle IS NULL OR t.hungarianTitle IS NULL OR s.hungarianTitle=t.hungarianTitle)
+AND (s.tmdbPopularity IS NULL OR t.tmdbPopularity IS NULL OR s.tmdbPopularity=t.tmdbPopularity)
+AND (s.tmdbVoteAverage IS NULL OR t.tmdbVoteAverage IS NULL OR s.tmdbVoteAverage=t.tmdbVoteAverage)
+AND (s.tmdbVoteCount IS NULL OR t.tmdbVoteCount IS NULL OR s.tmdbVoteCount=t.tmdbVoteCount)
+AND (s.collectionName IS NULL OR t.collectionName IS NULL OR s.collectionName=t.collectionName)
+AND (s.trailerKey IS NULL OR t.trailerKey IS NULL OR s.trailerKey=t.trailerKey)
+AND (s.mpaaRating IS NULL OR t.mpaaRating IS NULL OR s.mpaaRating=t.mpaaRating)
+AND (s.studios IS NULL OR t.studios IS NULL OR s.studios=t.studios)
+AND (s.productionCountries IS NULL OR t.productionCountries IS NULL OR s.productionCountries=t.productionCountries)
+AND (s.spokenLanguages IS NULL OR t.spokenLanguages IS NULL OR s.spokenLanguages=t.spokenLanguages)
+AND (s.similarMovies IS NULL OR t.similarMovies IS NULL OR s.similarMovies=t.similarMovies)
+AND (s.tmdbReviews IS NULL OR t.tmdbReviews IS NULL OR s.tmdbReviews=t.tmdbReviews)
+AND ((SELECT count(*) FROM MoviePersonEntity p WHERE p.movieId=s.id)=0 OR (SELECT count(*) FROM MoviePersonEntity p WHERE p.movieId=t.id)=0 OR
+    ((SELECT count(*) FROM MoviePersonEntity p WHERE p.movieId=s.id)=(SELECT count(*) FROM MoviePersonEntity p WHERE p.movieId=t.id)
+    AND NOT EXISTS (SELECT 1 FROM MoviePersonEntity sp WHERE sp.movieId=s.id AND NOT EXISTS (
+        SELECT 1 FROM MoviePersonEntity tp WHERE tp.movieId=t.id AND sp.name=tp.name AND sp.job=tp.job
+        AND sp.character IS tp.character AND sp.profilePath IS tp.profilePath
+        AND (SELECT count(*) FROM MoviePersonEntity prior WHERE prior.movieId=s.id AND prior.id<=sp.id)=
+            (SELECT count(*) FROM MoviePersonEntity prior WHERE prior.movieId=t.id AND prior.id<=tp.id)))))
+AND NOT EXISTS (SELECT 1 FROM RecoveryMoviePersonEntity p WHERE p.movieId=s.id)
+AND NOT EXISTS (SELECT 1 FROM BackupMovieDecision b WHERE b.localStableId=s.stableId)
+AND NOT EXISTS (SELECT 1 FROM OutgoingFilmReviewChoice)
+AND ((SELECT count(*) FROM TmdbEnrichmentState e WHERE e.movieStableId=s.stableId)=0 OR (SELECT count(*) FROM TmdbEnrichmentState e WHERE e.movieStableId=t.stableId)=0)
+AND ((SELECT count(*) FROM TmdbSuggestionCache c WHERE c.movieId=s.id)=0 OR (SELECT count(*) FROM TmdbSuggestionCache c WHERE c.movieId=t.id)=0);
+
+mergeMetadata:
+UPDATE MovieEntity SET
+isCached=MAX(isCached, (SELECT isCached FROM MovieEntity WHERE id=:sourceId)),
+posterPath=COALESCE(posterPath, (SELECT posterPath FROM MovieEntity WHERE id=:sourceId)),
+backdropPath=COALESCE(backdropPath, (SELECT backdropPath FROM MovieEntity WHERE id=:sourceId)),
+overview=COALESCE(overview, (SELECT overview FROM MovieEntity WHERE id=:sourceId)),
+runtimeMinutes=COALESCE(runtimeMinutes, (SELECT runtimeMinutes FROM MovieEntity WHERE id=:sourceId)),
+tagline=COALESCE(tagline, (SELECT tagline FROM MovieEntity WHERE id=:sourceId)),
+originalTitle=COALESCE(originalTitle, (SELECT originalTitle FROM MovieEntity WHERE id=:sourceId)),
+originalLanguage=COALESCE(originalLanguage, (SELECT originalLanguage FROM MovieEntity WHERE id=:sourceId)),
+budget=COALESCE(budget, (SELECT budget FROM MovieEntity WHERE id=:sourceId)),
+revenue=COALESCE(revenue, (SELECT revenue FROM MovieEntity WHERE id=:sourceId)),
+genres=COALESCE(genres, (SELECT genres FROM MovieEntity WHERE id=:sourceId)),
+hungarianTitle=COALESCE(hungarianTitle, (SELECT hungarianTitle FROM MovieEntity WHERE id=:sourceId)),
+tmdbPopularity=COALESCE(tmdbPopularity, (SELECT tmdbPopularity FROM MovieEntity WHERE id=:sourceId)),
+tmdbVoteAverage=COALESCE(tmdbVoteAverage, (SELECT tmdbVoteAverage FROM MovieEntity WHERE id=:sourceId)),
+tmdbVoteCount=COALESCE(tmdbVoteCount, (SELECT tmdbVoteCount FROM MovieEntity WHERE id=:sourceId)),
+collectionName=COALESCE(collectionName, (SELECT collectionName FROM MovieEntity WHERE id=:sourceId)),
+trailerKey=COALESCE(trailerKey, (SELECT trailerKey FROM MovieEntity WHERE id=:sourceId)),
+mpaaRating=COALESCE(mpaaRating, (SELECT mpaaRating FROM MovieEntity WHERE id=:sourceId)),
+studios=COALESCE(studios, (SELECT studios FROM MovieEntity WHERE id=:sourceId)),
+productionCountries=COALESCE(productionCountries, (SELECT productionCountries FROM MovieEntity WHERE id=:sourceId)),
+spokenLanguages=COALESCE(spokenLanguages, (SELECT spokenLanguages FROM MovieEntity WHERE id=:sourceId)),
+similarMovies=COALESCE(similarMovies, (SELECT similarMovies FROM MovieEntity WHERE id=:sourceId)),
+tmdbReviews=COALESCE(tmdbReviews, (SELECT tmdbReviews FROM MovieEntity WHERE id=:sourceId))
+WHERE id=:targetId;
+
+moveCredits:
+UPDATE MoviePersonEntity SET movieId=:targetId WHERE movieId=:sourceId;
+
+preferSourceMetadata:
+UPDATE MovieEntity SET
+name=(SELECT name FROM MovieEntity WHERE id=:sourceId),
+year=(SELECT year FROM MovieEntity WHERE id=:sourceId),
+posterPath=COALESCE((SELECT posterPath FROM MovieEntity WHERE id=:sourceId),posterPath),
+backdropPath=COALESCE((SELECT backdropPath FROM MovieEntity WHERE id=:sourceId),backdropPath),
+overview=COALESCE((SELECT overview FROM MovieEntity WHERE id=:sourceId),overview),
+runtimeMinutes=COALESCE((SELECT runtimeMinutes FROM MovieEntity WHERE id=:sourceId),runtimeMinutes),
+tagline=COALESCE((SELECT tagline FROM MovieEntity WHERE id=:sourceId),tagline),
+originalTitle=COALESCE((SELECT originalTitle FROM MovieEntity WHERE id=:sourceId),originalTitle),
+originalLanguage=COALESCE((SELECT originalLanguage FROM MovieEntity WHERE id=:sourceId),originalLanguage),
+budget=COALESCE((SELECT budget FROM MovieEntity WHERE id=:sourceId),budget),
+revenue=COALESCE((SELECT revenue FROM MovieEntity WHERE id=:sourceId),revenue),
+genres=COALESCE((SELECT genres FROM MovieEntity WHERE id=:sourceId),genres),
+hungarianTitle=COALESCE((SELECT hungarianTitle FROM MovieEntity WHERE id=:sourceId),hungarianTitle),
+tmdbPopularity=COALESCE((SELECT tmdbPopularity FROM MovieEntity WHERE id=:sourceId),tmdbPopularity),
+tmdbVoteAverage=COALESCE((SELECT tmdbVoteAverage FROM MovieEntity WHERE id=:sourceId),tmdbVoteAverage),
+tmdbVoteCount=COALESCE((SELECT tmdbVoteCount FROM MovieEntity WHERE id=:sourceId),tmdbVoteCount),
+collectionName=COALESCE((SELECT collectionName FROM MovieEntity WHERE id=:sourceId),collectionName),
+trailerKey=COALESCE((SELECT trailerKey FROM MovieEntity WHERE id=:sourceId),trailerKey),
+mpaaRating=COALESCE((SELECT mpaaRating FROM MovieEntity WHERE id=:sourceId),mpaaRating),
+studios=COALESCE((SELECT studios FROM MovieEntity WHERE id=:sourceId),studios),
+productionCountries=COALESCE((SELECT productionCountries FROM MovieEntity WHERE id=:sourceId),productionCountries),
+spokenLanguages=COALESCE((SELECT spokenLanguages FROM MovieEntity WHERE id=:sourceId),spokenLanguages),
+similarMovies=COALESCE((SELECT similarMovies FROM MovieEntity WHERE id=:sourceId),similarMovies),
+tmdbReviews=COALESCE((SELECT tmdbReviews FROM MovieEntity WHERE id=:sourceId),tmdbReviews)
+WHERE id=:targetId;
+
+creditCount:
+SELECT count(*) FROM MoviePersonEntity WHERE movieId=:movieId;
+
+mergeLists:
+INSERT OR IGNORE INTO ListEntry(listId,movieId) SELECT listId,:targetId FROM ListEntry WHERE movieId=:sourceId;
+
+listMembershipCount:
+SELECT count(*) FROM ListEntry WHERE movieId=:movieId;
+
+moveEnrichment:
+UPDATE TmdbEnrichmentState SET movieStableId=:targetId WHERE movieStableId=:sourceId;
+
+moveSuggestions:
+UPDATE TmdbSuggestionCache SET movieId=:targetId WHERE movieId=:sourceId;
+
+moveBackupMaps:
+UPDATE BackupMergeMovieMap SET movieStableId=:targetId WHERE movieStableId=:sourceId;
+
+otherWork:
+SELECT count(*) FROM (
+    SELECT 1 FROM WatchlistDirty WHERE movieStableId NOT IN (:localId, :otherLocalId)
+    UNION ALL SELECT 1 FROM WatchlistPendingOperation
+    UNION ALL SELECT 1 FROM WatchlistIncomingConflict WHERE remoteId != :absorbedWatchlistId
+    UNION ALL SELECT 1 FROM ViewingSyncRecord WHERE state IN ('queued','blocked') AND
+        (state='blocked' OR payload IS NOT NULL OR logStableId IS NULL OR movieStableId NOT IN (:localId, :otherLocalId))
+        AND (recordKey != :mergeUploadKey OR state != 'blocked')
+    UNION ALL SELECT 1 FROM RatingOnlySyncRecord WHERE state IN ('queued','blocked') AND
+        (state='blocked' OR payload IS NOT NULL OR movieStableId NOT IN (:localId, :otherLocalId))
+    UNION ALL SELECT 1 FROM ViewingMutationDirty WHERE movieStableId NOT IN (:localId, :otherLocalId)
+    UNION ALL SELECT 1 FROM ViewingMutationPending
+    UNION ALL SELECT 1 FROM ViewingIncomingReview WHERE recordKey NOT IN :absorbedViewingKeys
+    UNION ALL SELECT 1 FROM ViewingResolutionQueue
+    UNION ALL SELECT 1 FROM ViewingDeletedResolutionQueue
+    UNION ALL SELECT 1 FROM ViewingFilmRestoreQueue
+    UNION ALL SELECT 1 FROM SelectedViewingUpload
+    UNION ALL SELECT 1 FROM FilmIdentityDecision
+    UNION ALL SELECT 1 FROM AccountFilmMergeRequest WHERE operationId != :operationId
+    UNION ALL SELECT 1 FROM AccountFilmMergeInbox WHERE operationId != :operationId AND applied=0
+    UNION ALL SELECT 1 FROM BackupMergeDeferredChange
+    UNION ALL SELECT 1 FROM BackupMergeReview
+    UNION ALL SELECT 1 FROM BackupMergeRecord WHERE applied=0
+    UNION ALL SELECT 1 FROM ViewingBaselineBootstrap WHERE complete=0
+    UNION ALL SELECT 1 FROM ViewingPersonalSeedControl WHERE completed=0
+    LIMIT 1
+);

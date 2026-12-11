@@ -2,6 +2,7 @@ package com.martonegyed.data.repository.transfer
 
 import com.martonegyed.data.local.transfer.CsvImportService
 import com.martonegyed.data.local.transfer.DataSyncManager
+import com.martonegyed.data.local.transfer.matchCsvFilm
 
 import com.martonegyed.data.database.CineGraphDatabase
 import com.martonegyed.domain.model.StagedMovie
@@ -24,6 +25,7 @@ class LocalImportRepository(
     override val enrichedCount = manager.enrichedCount.asStateFlow()
     override val enrichedTotal = manager.enrichedTotal.asStateFlow()
     override val lastMessage = manager.lastMessage.asStateFlow()
+    override val lastError = manager.lastError.asStateFlow()
     override val hasPendingEnrichment = manager.hasPendingEnrichment.asStateFlow()
     override val resumePromptShown = manager.resumePromptShown.asStateFlow()
 
@@ -43,9 +45,7 @@ class LocalImportRepository(
     }
 
     override suspend fun containsMovie(key: MovieImportKey): Boolean = withContext(dispatcher) {
-        database.movieEntityQueries.getMovieByUniqueData(
-            uri = key.letterboxdUri, imdb = key.imdbId, name = key.name, year = key.year.toLong()
-        ).executeAsOneOrNull() != null
+        database.matchCsvFilm(key).candidates.isNotEmpty()
     }
 
     override fun startImportAndEnrich(stagedMovies: List<StagedMovie>) =

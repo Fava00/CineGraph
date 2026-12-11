@@ -8,9 +8,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.TabRowDefaults.SecondaryIndicator
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,7 +28,9 @@ import com.martonegyed.core.ui.adaptive.AdaptiveLayout
 import com.martonegyed.core.ui.adaptive.AdaptiveScaffoldTokens
 import com.martonegyed.core.ui.adaptive.ImportScreenTokens
 import com.martonegyed.core.util.writePickedFile
-import com.martonegyed.presentation.components.common.AppDrawer
+import com.martonegyed.presentation.components.common.AppBackButton
+import com.martonegyed.presentation.components.common.AppSearchField
+import com.martonegyed.presentation.components.common.AppTopBar
 import com.martonegyed.presentation.components.common.ErrorView
 import com.martonegyed.presentation.components.common.LoadingView
 import com.martonegyed.presentation.components.common.SuccessView
@@ -41,12 +41,10 @@ import com.martonegyed.presentation.components.importing.TmdbReviewCardHeader
 import com.martonegyed.presentation.components.importing.SuggestedTmdbMatchesDialog
 import com.martonegyed.presentation.components.importing.CsvImportConfirmationDialog
 import com.martonegyed.presentation.components.importing.CsvSourceConflictDialog
-import io.github.vinceglb.filekit.compose.rememberDirectoryPickerLauncher
 import io.github.vinceglb.filekit.compose.rememberFilePickerLauncher
 import io.github.vinceglb.filekit.compose.rememberFileSaverLauncher
 import io.github.vinceglb.filekit.core.PickerMode
 import io.github.vinceglb.filekit.core.PickerType
-import io.github.vinceglb.filekit.core.PlatformDirectory
 import io.github.vinceglb.filekit.core.PlatformFile
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
@@ -67,6 +65,11 @@ class ImportScreen : Screen {
         val colors = MaterialTheme.colorScheme
         val navigator = LocalNavigator.currentOrThrow
         val screenModel = koinScreenModel<ImportScreenModel>()
+        val backupModel = koinScreenModel<BackupRestoreModel>()
+        val backupState by backupModel.state.collectAsState()
+        var backupOverviewOpen by remember { mutableStateOf(false) }
+        LaunchedEffect(backupState.staged) { if (backupState.staged) backupOverviewOpen = true }
+        if (backupOverviewOpen && backupState.staged) BackupRestoreDialogs(backupModel, backupState) { backupOverviewOpen = false }
         val state by screenModel.state.collectAsState()
         val csvConfirmation by screenModel.csvConfirmation.collectAsState()
         val csvReadBusy by screenModel.csvReadBusy.collectAsState()
@@ -82,7 +85,6 @@ class ImportScreen : Screen {
         csvConfirmation?.let { assessment ->
             CsvImportConfirmationDialog(assessment, csvReadBusy, screenModel::confirmCsvType, screenModel::cancelCsvReview)
         }
-        val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
         val scope = rememberCoroutineScope()
         val importRepository: ImportRepository = koinInject()
         val phase by importRepository.phase.collectAsState()
@@ -225,162 +227,143 @@ class ImportScreen : Screen {
             }
         }
 
-        ModalNavigationDrawer(
-            drawerState = drawerState,
-            drawerContent = {
-                AppDrawer(
-                    navigator = navigator,
-                    currentScreen = this@ImportScreen,
-                    closeDrawer = { scope.launch { drawerState.close() } }
+        Scaffold(
+            topBar = {
+                AppTopBar(
+                    title = { Text("Data Management") },
+                    navigationIcon = { AppBackButton(navigator) }
                 )
+            },
+            bottomBar = {
+
             }
-        ) {
-            val colors = MaterialTheme.colorScheme
-            Scaffold(
-                topBar = {
-                    TopAppBar(
-                        title = { Text("Data Management") },
-                        navigationIcon = {
-                            IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                                Icon(Icons.Default.Menu, contentDescription = "Menu")
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = colors.background,
-                            titleContentColor = colors.onSurface,
-                            navigationIconContentColor = colors.onSurface
-                        )
-                    )
-                },
-                bottomBar = {
+        ) { paddingValues ->
+            AdaptiveLayout(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues)
+                    .background(colors.background)
+            ) { adaptive ->
+                val scaffoldTokens = adaptive.tokens.scaffold
+                val importTokens = adaptive.tokens.importScreen
+                val stagedCount by screenModel.stagedCount.collectAsState()
+                val newMoviesCount by screenModel.newMoviesCount.collectAsState()
+                val isDesktop = importTokens.useTwoPaneLayout
 
-                }
-            ) { paddingValues ->
-                AdaptiveLayout(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(paddingValues)
-                        .background(colors.background)
-                ) { adaptive ->
-                    val scaffoldTokens = adaptive.tokens.scaffold
-                    val importTokens = adaptive.tokens.importScreen
-                    val stagedCount by screenModel.stagedCount.collectAsState()
-                    val newMoviesCount by screenModel.newMoviesCount.collectAsState()
-                    val isDesktop = importTokens.useTwoPaneLayout
-
-                    Scaffold(
-                        containerColor = Color.Transparent,
-                        bottomBar = {
-                            if (
-                                !isDesktop &&
-                                selectedTabIndex == 0 &&
-                                stagedCount > 0 &&
-                                state is SyncState.Idle
-                            ) {
-                                StagedImportSummaryCard(
-                                    stagedCount = stagedCount,
-                                    newMoviesCount = newMoviesCount,
-                                    onClear = screenModel::clearStaged,
-                                    onCommit = screenModel::commitToDatabase,
-                                    compactBarStyle = true,
-                                    scaffoldTokens = scaffoldTokens,
-                                    importTokens = importTokens
-                                )
-                            }
-                        }
-                    ) { innerPadding ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(innerPadding),
-                            contentAlignment = Alignment.TopCenter
+                Scaffold(
+                    containerColor = Color.Transparent,
+                    bottomBar = {
+                        if (
+                            !isDesktop &&
+                            selectedTabIndex == 0 &&
+                            stagedCount > 0 &&
+                            state is SyncState.Idle
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .fillMaxWidth()
-                                    .widthIn(
-                                        max = if (isDesktop) {
-                                            DesktopContentMaxWidth
-                                        } else {
-                                            scaffoldTokens.maxCenteredContentWidth
-                                        }
-                                    )
-                            ) {
-                                if (!isDesktop) {
-                                    TabRow(
-                                        selectedTabIndex = selectedTabIndex,
-                                        containerColor = Color.Transparent,
-                                        contentColor = colors.primary,
-                                        indicator = { tabPositions ->
-                                            if (selectedTabIndex < tabPositions.size) {
-                                                SecondaryIndicator(
-                                                    Modifier.tabIndicatorOffset(
-                                                        tabPositions[selectedTabIndex]
-                                                    ),
-                                                    color = colors.primary
-                                                )
-                                            }
-                                        }
-                                    ) {
-                                        Tab(
-                                            selected = selectedTabIndex == 0,
-                                            onClick = {
-                                                selectedTabIndex = 0
-                                                screenModel.reset()
-                                            },
-                                            text = { Text("Import", fontWeight = FontWeight.Bold) },
-                                            unselectedContentColor = colors.onSurfaceVariant
-                                        )
-                                        Tab(
-                                            selected = selectedTabIndex == 1,
-                                            onClick = {
-                                                selectedTabIndex = 1
-                                                screenModel.reset()
-                                            },
-                                            text = { Text("Export", fontWeight = FontWeight.Bold) },
-                                            unselectedContentColor = colors.onSurfaceVariant
+                            StagedImportSummaryCard(
+                                stagedCount = stagedCount,
+                                newMoviesCount = newMoviesCount,
+                                onClear = screenModel::clearStaged,
+                                onCommit = screenModel::commitToDatabase,
+                                compactBarStyle = true,
+                                scaffoldTokens = scaffoldTokens,
+                                importTokens = importTokens
+                            )
+                        }
+                    }
+                ) { innerPadding ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth()
+                                .widthIn(
+                                    max = if (isDesktop) {
+                                        DesktopContentMaxWidth
+                                    } else {
+                                        scaffoldTokens.maxCenteredContentWidth
+                                    }
+                                )
+                        ) {
+                            if (!isDesktop) {
+                                SecondaryTabRow(
+                                    selectedTabIndex = selectedTabIndex,
+                                    containerColor = Color.Transparent,
+                                    contentColor = colors.primary,
+                                    indicator = {
+                                        SecondaryIndicator(
+                                            Modifier.tabIndicatorOffset(selectedTabIndex),
+                                            color = colors.primary
                                         )
                                     }
+                                ) {
+                                    Tab(
+                                        selected = selectedTabIndex == 0,
+                                        onClick = {
+                                            selectedTabIndex = 0
+                                            screenModel.reset()
+                                        },
+                                        text = { Text("Import", fontWeight = FontWeight.Bold) },
+                                        unselectedContentColor = colors.onSurfaceVariant
+                                    )
+                                    Tab(
+                                        selected = selectedTabIndex == 1,
+                                        onClick = {
+                                            selectedTabIndex = 1
+                                            screenModel.reset()
+                                        },
+                                        text = { Text("Export", fontWeight = FontWeight.Bold) },
+                                        unselectedContentColor = colors.onSurfaceVariant
+                                    )
                                 }
+                            }
 
-                                Box(modifier = Modifier.fillMaxSize()) {
-                                    when (val currentState = state) {
-                                        is SyncState.Idle -> {
-                                            if (isDesktop) {
-                                                DataManagementExpandedContent(
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                when (val currentState = state) {
+                                    is SyncState.Idle -> {
+                                        if (isDesktop) {
+                                            DataManagementExpandedContent(
+                                                screenModel = screenModel,
+                                                backupModel = backupModel,
+                                                backupState = backupState,
+                                                openBackup = { backupOverviewOpen = true },
+                                                scaffoldTokens = scaffoldTokens,
+                                                importTokens = importTokens
+                                            )
+                                        } else {
+                                            if (selectedTabIndex == 0) {
+                                                ImportView(
                                                     screenModel = screenModel,
+                                                    backupModel = backupModel,
+                                                    backupState = backupState,
+                                                    openBackup = { backupOverviewOpen = true },
                                                     scaffoldTokens = scaffoldTokens,
                                                     importTokens = importTokens
                                                 )
                                             } else {
-                                                if (selectedTabIndex == 0) {
-                                                    ImportView(
-                                                        screenModel = screenModel,
-                                                        scaffoldTokens = scaffoldTokens,
-                                                        importTokens = importTokens
-                                                    )
-                                                } else {
-                                                    ExportView(
-                                                        screenModel = screenModel,
-                                                        scaffoldTokens = scaffoldTokens,
-                                                        importTokens = importTokens
-                                                    )
-                                                }
+                                                ExportView(
+                                                    screenModel = screenModel,
+                                                    scaffoldTokens = scaffoldTokens,
+                                                    importTokens = importTokens
+                                                )
                                             }
                                         }
-
-                                        is SyncState.Loading -> LoadingView(currentState)
-                                        is SyncState.Success -> SuccessView(
-                                            currentState.message,
-                                            onReset = screenModel::reset
-                                        )
-
-                                        is SyncState.Error -> ErrorView(
-                                            currentState.error,
-                                            onReset = screenModel::reset
-                                        )
                                     }
+
+                                    is SyncState.Loading -> LoadingView(currentState)
+                                    is SyncState.Success -> SuccessView(
+                                        currentState.message,
+                                        onReset = screenModel::reset
+                                    )
+
+                                    is SyncState.Error -> ErrorView(
+                                        currentState.error,
+                                        onReset = screenModel::reset
+                                    )
                                 }
                             }
                         }
@@ -394,6 +377,9 @@ class ImportScreen : Screen {
     @Composable
     private fun ImportView(
         screenModel: ImportScreenModel,
+        backupModel: BackupRestoreModel,
+        backupState: BackupRestoreStatus,
+        openBackup: () -> Unit,
         scaffoldTokens: AdaptiveScaffoldTokens,
         importTokens: ImportScreenTokens,
         modifier: Modifier = Modifier,
@@ -402,8 +388,6 @@ class ImportScreen : Screen {
         val importRepository: ImportRepository = koinInject()
         val colors = MaterialTheme.colorScheme
         val phase by importRepository.phase.collectAsState()
-        val importedCount by importRepository.importedCount.collectAsState()
-        val enrichedCount by importRepository.enrichedCount.collectAsState()
         val hasPending by importRepository.hasPendingEnrichment.collectAsState()
         val lastMessage by importRepository.lastMessage.collectAsState()
         val stagedSources by screenModel.stagedSources.collectAsState()
@@ -439,7 +423,7 @@ class ImportScreen : Screen {
             title = "Select Backup JSON"
         ) { file ->
             if (file != null) {
-                screenModel.restoreBackup(file)
+                backupModel.stage(file)
             }
         }
 
@@ -461,8 +445,10 @@ class ImportScreen : Screen {
             verticalArrangement = Arrangement.spacedBy(scaffoldTokens.sectionSpacing)
         ) {
             if (stagedSummary.isNotEmpty()) {
-                ReadyToImportCard(stagedSummary)
+                ReadyToImportCard(stagedSummary, compact = !isDesktop)
             }
+            CsvFilmReviewCard(canResolve = phase == ImportPhase.IDLE)
+            CsvRatingReviewCard(canResolve = phase == ImportPhase.IDLE)
             if (showInlineStatusCards && hasPending && phase == ImportPhase.IDLE) {
                 PendingEnrichmentCard(
                     onContinue = { importRepository.startImportAndEnrich(emptyList()) },
@@ -605,8 +591,11 @@ class ImportScreen : Screen {
                     Spacer(modifier = Modifier.height(14.dp))
                 }
 
+                backupState.message?.let { Text(it, color = if (backupState.messageIsError) colors.error else colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
+                if (backupState.busy && backupState.cancellable) TextButton(onClick = backupModel::cancel) { Text(if (backupState.merging) "Stop" else "Cancel") }
                 Button(
-                    onClick = { jsonPicker.launch() },
+                    onClick = { if (backupState.staged) openBackup() else jsonPicker.launch() },
+                    enabled = !backupState.busy,
                     modifier = desktopAwarePrimaryActionModifier(isDesktop),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.secondary,
@@ -616,7 +605,13 @@ class ImportScreen : Screen {
                 ) {
                     Icon(Icons.Default.Restore, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Restore from JSON", fontWeight = FontWeight.Bold)
+                    Text(when {
+                        backupState.reading -> "Reading backup · ${backupState.readMovies} movies, ${backupState.readLogs} logs"
+                        backupState.merging -> "Restoring backup…"
+                        backupState.busy -> "Preparing backup…"
+                        backupState.staged -> "Open staged backup"
+                        else -> "Restore from JSON"
+                    }, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -724,6 +719,9 @@ class ImportScreen : Screen {
     @Composable
     private fun DataManagementExpandedContent(
         screenModel: ImportScreenModel,
+        backupModel: BackupRestoreModel,
+        backupState: BackupRestoreStatus,
+        openBackup: () -> Unit,
         scaffoldTokens: AdaptiveScaffoldTokens,
         importTokens: ImportScreenTokens
     ) {
@@ -741,6 +739,9 @@ class ImportScreen : Screen {
         ) {
             ImportView(
                 screenModel = screenModel,
+                backupModel = backupModel,
+                backupState = backupState,
+                openBackup = openBackup,
                 scaffoldTokens = scaffoldTokens,
                 importTokens = importTokens,
                 modifier = Modifier
@@ -770,10 +771,6 @@ class ImportScreen : Screen {
         val colors = MaterialTheme.colorScheme
         val phase by importRepository.phase.collectAsState()
         val hasPending by importRepository.hasPendingEnrichment.collectAsState()
-        val importedCount by importRepository.importedCount.collectAsState()
-        val importedTotal by importRepository.importedTotal.collectAsState()
-        val enrichedCount by importRepository.enrichedCount.collectAsState()
-        val enrichedTotal by importRepository.enrichedTotal.collectAsState()
         val lastMessage by importRepository.lastMessage.collectAsState()
 
         val stagedCount by screenModel.stagedCount.collectAsState()
@@ -795,18 +792,6 @@ class ImportScreen : Screen {
                     compactBarStyle = false,
                     scaffoldTokens = scaffoldTokens,
                     importTokens = importTokens
-                )
-            }
-
-            if (phase != ImportPhase.IDLE) {
-                DesktopSyncProgressCard(
-                    phase = phase,
-                    importedCount = importedCount,
-                    importedTotal = importedTotal,
-                    enrichedCount = enrichedCount,
-                    enrichedTotal = enrichedTotal,
-                    lastMessage = lastMessage,
-                    onCancel = { importRepository.cancelAll() }
                 )
             }
 
@@ -1037,12 +1022,16 @@ class ImportScreen : Screen {
                         OutlinedButton(onClick = { screenModel.loadTmdbUrl(tmdbUrl) },
                             enabled = !busy && importPhase == ImportPhase.IDLE && tmdbUrl.isNotBlank()) { Text("Load movie from URL") }
                         Text("Search TMDb by title", style = MaterialTheme.typography.titleSmall)
-                        OutlinedTextField(
+                        AppSearchField(
                             value = query,
                             onValueChange = { query = it },
-                            label = { Text("Search TMDb movie title") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                            label = "Search TMDb movie title",
+                            modifier = Modifier.fillMaxWidth(),
+                            onSubmit = {
+                                if (!busy && importPhase == ImportPhase.IDLE && query.isNotBlank()) {
+                                    screenModel.searchMatchCandidates(query)
+                                }
+                            }
                         )
                         Button(onClick = { screenModel.searchMatchCandidates(query) }, enabled = !busy && importPhase == ImportPhase.IDLE && query.isNotBlank()) {
                             Text(if (busy) "Searching..." else "Search movies")
@@ -1141,99 +1130,6 @@ class ImportScreen : Screen {
                     shape = RoundedCornerShape(14.dp)
                 ) {
                     Text("Continue enrichment", fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-    }
-
-    @Composable
-    private fun DesktopSyncProgressCard(
-        phase: ImportPhase,
-        importedCount: Int,
-        importedTotal: Int,
-        enrichedCount: Int,
-        enrichedTotal: Int,
-        lastMessage: String?,
-        onCancel: () -> Unit
-    ) {
-        val colors = MaterialTheme.colorScheme
-        val importedProgress = if (importedTotal > 0) {
-            importedCount.toFloat() / importedTotal.toFloat()
-        } else {
-            0f
-        }
-        val enrichedProgress = if (enrichedTotal > 0) {
-            enrichedCount.toFloat() / enrichedTotal.toFloat()
-        } else {
-            0f
-        }
-
-        Surface(
-            color = colors.surfaceVariant,
-            shape = RoundedCornerShape(20.dp),
-            tonalElevation = 2.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = when (phase) {
-                            ImportPhase.IMPORTING -> "Importing"
-                            ImportPhase.ENRICHING -> "Enriching from TMDb"
-                            ImportPhase.IDLE -> "Idle"
-                        },
-                        fontWeight = FontWeight.Bold,
-                        color = colors.onSurface
-                    )
-
-                    TextButton(onClick = onCancel) {
-                        Text("Cancel", color = colors.error)
-                    }
-                }
-
-                if (importedTotal > 0) {
-                    Text(
-                        "Imported: $importedCount / $importedTotal",
-                        color = colors.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    LinearProgressIndicator(
-                        progress = { importedProgress },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = colors.primary,
-                        trackColor = colors.surface,
-                        strokeCap = ProgressIndicatorDefaults.LinearStrokeCap,
-                    )
-                }
-
-                if (enrichedTotal > 0) {
-                    Text(
-                        "Processed: $enrichedCount / $enrichedTotal",
-                        color = colors.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    LinearProgressIndicator(
-                        progress = { enrichedProgress },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = colors.secondary,
-                        trackColor = colors.surface,
-                        strokeCap = ProgressIndicatorDefaults.LinearStrokeCap,
-                    )
-                }
-
-                if (!lastMessage.isNullOrBlank()) {
-                    Text(
-                        lastMessage,
-                        color = colors.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall
-                    )
                 }
             }
         }

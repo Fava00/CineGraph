@@ -1,0 +1,64 @@
+CREATE TABLE ViewingResolutionQueue (
+    recordKey TEXT NOT NULL PRIMARY KEY,
+    operationId TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+    copyId TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+    payload TEXT
+);
+CREATE TABLE ViewingLogAlias (
+    retiredId TEXT NOT NULL PRIMARY KEY,
+    canonicalId TEXT NOT NULL
+);
+
+CREATE TABLE ViewingAutoAttempt (recordKey TEXT NOT NULL PRIMARY KEY);
+
+CREATE TABLE ViewingAppliedResolution (revision INTEGER NOT NULL PRIMARY KEY);
+
+queue:
+INSERT OR IGNORE INTO ViewingResolutionQueue(recordKey) VALUES(:recordKey);
+freeze:
+UPDATE ViewingResolutionQueue SET payload=:payload WHERE recordKey=:recordKey;
+next:
+SELECT * FROM ViewingResolutionQueue ORDER BY recordKey LIMIT 1;
+queued:
+SELECT * FROM ViewingResolutionQueue WHERE recordKey=:recordKey;
+complete:
+DELETE FROM ViewingResolutionQueue WHERE recordKey=:recordKey;
+countQueued:
+SELECT count(*) FROM ViewingResolutionQueue;
+held:
+SELECT * FROM ViewingIncomingReview ORDER BY recordKey;
+heldWithReason:
+SELECT * FROM ViewingIncomingReview WHERE issue LIKE ? ORDER BY recordKey;
+heldOne:
+SELECT * FROM ViewingIncomingReview WHERE recordKey=:recordKey;
+clearHeld:
+DELETE FROM ViewingIncomingReview WHERE recordKey=:recordKey;
+blockedRecords:
+SELECT * FROM ViewingSyncRecord WHERE state='blocked';
+logsForDate:
+SELECT * FROM MovieLogEntity WHERE movieId=:movieId AND watchedDate IS :watchedDate
+AND (watchedDate IS NOT NULL OR upper(sourceType) NOT IN ('RATINGS','MANUAL_RATING'));
+
+ratingOnlyLogs:
+SELECT * FROM MovieLogEntity WHERE movieId=:movieId AND watchedDate IS NULL AND upper(sourceType) IN ('RATINGS','MANUAL_RATING');
+updateViewing:
+UPDATE MovieLogEntity SET watchedDate=:watchedDate,loggedDate=:loggedDate,ratedDate=:ratedDate,
+rating=:rating,review=:review,createdAt=COALESCE(:createdAt,createdAt),isRewatch=:isRewatch,sourceType=:sourceType WHERE stableId=:stableId;
+removeViewing:
+DELETE FROM MovieLogEntity WHERE stableId=:stableId;
+clearDeletion:
+DELETE FROM ViewingLocalDeletion WHERE recordKey=:recordKey;
+alias:
+INSERT OR REPLACE INTO ViewingLogAlias(retiredId,canonicalId) VALUES(:retiredId,:canonicalId);
+isRetired:
+SELECT count(*) FROM ViewingLogAlias WHERE retiredId=:retiredId;
+
+autoAttempt:
+INSERT OR IGNORE INTO ViewingAutoAttempt(recordKey) VALUES(:recordKey);
+wasAttempted:
+SELECT count(*) FROM ViewingAutoAttempt WHERE recordKey=:recordKey;
+
+wasApplied:
+SELECT count(*) FROM ViewingAppliedResolution WHERE revision=:revision;
+markApplied:
+INSERT OR IGNORE INTO ViewingAppliedResolution(revision) VALUES(:revision);

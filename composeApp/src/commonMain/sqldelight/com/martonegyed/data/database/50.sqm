@@ -1,0 +1,15 @@
+CREATE TABLE IF NOT EXISTS CustomListDetails (
+    listId INTEGER NOT NULL PRIMARY KEY REFERENCES CustomList(id) ON DELETE CASCADE,
+    description TEXT NOT NULL DEFAULT '',
+    ranked INTEGER NOT NULL DEFAULT 0 CHECK(ranked IN (0,1))
+);
+
+CREATE TABLE IF NOT EXISTS CustomListEntryDetails (
+    listId INTEGER NOT NULL,
+    movieId INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    addedOn TEXT,
+    PRIMARY KEY(listId, movieId),
+    FOREIGN KEY(listId,movieId) REFERENCES ListEntry(listId,movieId) ON DELETE CASCADE
+);

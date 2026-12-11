@@ -1,0 +1,97 @@
+CREATE TABLE WatchlistDownloadControl (
+    id INTEGER NOT NULL PRIMARY KEY CHECK(id = 1),
+    revision INTEGER NOT NULL DEFAULT 0,
+    paused INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO WatchlistDownloadControl(id) VALUES(1);
+
+CREATE TABLE WatchlistIdentity (
+    remoteId TEXT NOT NULL PRIMARY KEY,
+    movieStableId TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE WatchlistIncomingConflict (
+    remoteId TEXT NOT NULL PRIMARY KEY,
+    movieStableId TEXT,
+    title TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
+
+control:
+SELECT * FROM WatchlistDownloadControl WHERE id=1;
+
+setCursor:
+UPDATE WatchlistDownloadControl SET revision=:revision WHERE id=1;
+
+setPaused:
+UPDATE WatchlistDownloadControl SET paused=:paused WHERE id=1;
+
+remoteIdentity:
+SELECT remoteId FROM WatchlistIdentity WHERE movieStableId=:movieStableId;
+
+localIdentity:
+SELECT movieStableId FROM WatchlistIdentity WHERE remoteId=:remoteId;
+
+linkIdentity:
+INSERT OR IGNORE INTO WatchlistIdentity(remoteId,movieStableId) VALUES(:remoteId,:movieStableId);
+
+localMovie:
+SELECT * FROM MovieEntity WHERE stableId=:stableId;
+
+identityCandidates:
+SELECT * FROM MovieEntity WHERE (:tmdbId IS NOT NULL AND tmdbId=:tmdbId)
+OR (:imdbId IS NOT NULL AND imdbId=:imdbId)
+OR (:letterboxdUri IS NOT NULL AND letterboxdUri=:letterboxdUri);
+
+createMovie:
+INSERT INTO MovieEntity(stableId,name,year,tmdbId,imdbId,letterboxdUri)
+VALUES(:stableId,:name,:year,:tmdbId,:imdbId,:letterboxdUri);
+
+fillMissingIdentity:
+UPDATE MovieEntity SET
+tmdbId=CASE WHEN tmdbId IS NULL OR CAST(tmdbId AS INTEGER)<=0 THEN COALESCE(:tmdbId,tmdbId) ELSE tmdbId END,
+imdbId=COALESCE(imdbId,:imdbId),letterboxdUri=COALESCE(letterboxdUri,:letterboxdUri)
+WHERE stableId=:stableId;
+
+applyFlag {
+INSERT OR IGNORE INTO LibraryMovieEntity(movieId) SELECT id FROM MovieEntity WHERE stableId=:stableId;
+UPDATE LibraryMovieEntity SET inWatchlist=:inWatchlist, addedDate=COALESCE(:addedDate,addedDate)
+WHERE movieId IN (SELECT id FROM MovieEntity WHERE stableId=:stableId);
+}
+
+version:
+SELECT version FROM WatchlistRemoteState WHERE movieStableId=:movieStableId;
+
+dirty:
+SELECT * FROM WatchlistDirty WHERE movieStableId=:movieStableId;
+
+clearDirty:
+DELETE FROM WatchlistDirty WHERE movieStableId=:movieStableId;
+
+clearPending:
+DELETE FROM WatchlistPendingOperation WHERE movieStableId=:movieStableId;
+
+saveConflict:
+INSERT OR REPLACE INTO WatchlistIncomingConflict(remoteId,movieStableId,title,payload)
+VALUES(:remoteId,:movieStableId,:title,:payload);
+
+conflicts:
+SELECT * FROM WatchlistIncomingConflict ORDER BY title;
+
+removeConflict:
+DELETE FROM WatchlistIncomingConflict WHERE remoteId=:remoteId;
+
+queueRemovals:
+INSERT OR REPLACE INTO WatchlistDirty(movieStableId,inWatchlist,title,year,tmdbId,imdbId,letterboxdUri,addedDate)
+SELECT m.stableId,0,m.name,m.year,m.tmdbId,m.imdbId,m.letterboxdUri,l.addedDate
+FROM MovieEntity m JOIN LibraryMovieEntity l ON l.movieId=m.id WHERE l.inWatchlist=1;
+
+queueCurrent:
+INSERT OR REPLACE INTO WatchlistDirty(movieStableId,inWatchlist,title,year,tmdbId,imdbId,letterboxdUri,addedDate)
+SELECT m.stableId,1,m.name,m.year,m.tmdbId,m.imdbId,m.letterboxdUri,l.addedDate
+FROM MovieEntity m JOIN LibraryMovieEntity l ON l.movieId=m.id WHERE l.inWatchlist=1;
+
+queueBackupState:
+INSERT OR REPLACE INTO WatchlistDirty(movieStableId,inWatchlist,title,year,tmdbId,imdbId,letterboxdUri,addedDate)
+SELECT m.stableId,COALESCE(l.inWatchlist,0),m.name,m.year,m.tmdbId,m.imdbId,m.letterboxdUri,l.addedDate
+FROM MovieEntity m LEFT JOIN LibraryMovieEntity l ON l.movieId=m.id WHERE m.stableId=:stableId;

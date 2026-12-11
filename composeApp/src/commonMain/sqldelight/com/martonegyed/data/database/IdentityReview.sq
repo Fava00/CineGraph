@@ -1,0 +1,11 @@
+CREATE TABLE IdentityReviewApproval (
+    remoteId TEXT NOT NULL PRIMARY KEY,
+    localId TEXT NOT NULL,
+    snapshot TEXT NOT NULL
+);
+
+approval:
+SELECT * FROM IdentityReviewApproval WHERE remoteId=:remoteId AND localId=:localId;
+
+save:
+INSERT OR REPLACE INTO IdentityReviewApproval(remoteId,localId,snapshot) VALUES(:remoteId,:localId,:snapshot);

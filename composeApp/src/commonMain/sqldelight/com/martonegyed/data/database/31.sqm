@@ -1,0 +1,5 @@
+CREATE TABLE SyncPreferences (
+    id INTEGER NOT NULL PRIMARY KEY CHECK(id = 1),
+    pauseUntil INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO SyncPreferences(id) VALUES (1);

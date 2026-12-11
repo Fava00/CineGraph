@@ -1,0 +1,2 @@
+CREATE INDEX idx_backup_pending_people ON BackupMergeRecord(kind, applied)
+WHERE kind = 'people' AND applied = 0;
