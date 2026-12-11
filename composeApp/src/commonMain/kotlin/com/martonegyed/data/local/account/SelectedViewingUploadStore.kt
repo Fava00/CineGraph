@@ -24,6 +24,10 @@ class SelectedViewingUploadStore(private val store: ViewingSyncStore) {
             logs.removed("log:${log.stableId}").executeAsOne() == 0L
     }
 
+    private fun hasQueuedEdit(request: SelectedViewingRequest, localMovie: String): Boolean =
+        request.details != null && request.logId != null &&
+            db.viewingMutationQueries.dirtyOne(stableKey(request.logId)).executeAsOneOrNull()?.movieStableId == localMovie
+
     fun canQueue(key: String): Boolean {
         val conflict = store.resolution.outgoingConflict(key) ?: return false
         val selected = db.outgoingFilmReviewQueries.item(key).executeAsOneOrNull() ?: return false
@@ -35,7 +39,7 @@ class SelectedViewingUploadStore(private val store: ViewingSyncStore) {
             compatible(record.movieStableId, stableKey(candidate.id)) && unchanged(conflict.addition, record.movieStableId)
     }
 
-    fun queue(key: String) = db.transaction {
+    fun queue(key: String, completeSelectedViewing: Boolean = false) = db.transaction {
         val conflict = requireNotNull(store.resolution.outgoingConflict(key))
         val selected = requireNotNull(db.outgoingFilmReviewQueries.item(key).executeAsOneOrNull())
         val record = logs.record(key).executeAsOne()
@@ -53,8 +57,12 @@ class SelectedViewingUploadStore(private val store: ViewingSyncStore) {
         q.create(key, record.operationId, requireNotNull(record.payload), selected.candidate, "{}")
         val row = q.item(key).executeAsOne()
         val addition = conflict.addition
+        val details = if (completeSelectedViewing && addition.logId != null) {
+            val log = logs.log(stableKey(addition.logId)).executeAsOne()
+            InitialViewingDetails(log.rating, log.ratedDate, log.review, log.createdAt)
+        } else null
         val request = SelectedViewingRequest(row.operationId, remote, candidate.version, addition.title, addition.year,
-            addition.logId, addition.watchedDate, addition.loggedDate, addition.rewatch, addition.source)
+            addition.logId, addition.watchedDate, addition.loggedDate, addition.rewatch, addition.source, details)
         q.freeze(json.encodeToString(request), key)
     }
 
@@ -66,7 +74,7 @@ class SelectedViewingUploadStore(private val store: ViewingSyncStore) {
             val addition = json.decodeFromString<ViewingAddition>(row.originalRequest)
             if (row.attempted == 0L && (original == null || original.state != "blocked" || original.operationId != row.originalOperationId ||
                 original.payload != row.originalRequest || !compatible(original.movieStableId, stableKey(request.movieId)) ||
-                !unchanged(addition, original.movieStableId))) {
+                (!unchanged(addition, original.movieStableId) && !hasQueuedEdit(request, original.movieStableId)))) {
                 q.block("The film link or viewing changed; review this entry again.", row.recordKey)
                 continue
             }
@@ -97,22 +105,35 @@ class SelectedViewingUploadStore(private val store: ViewingSyncStore) {
                 it.deletedAt == null && it.version > 0 && it.watchedDate == request.watchedDate && it.loggedDate == request.loggedDate &&
                 it.rewatch == request.rewatch && it.source == request.source)
         }
+        request.details?.let { details ->
+            require(log != null && log.rating == details.rating && log.review == details.review &&
+                log.ratedDate == details.ratedDate && sameViewingTimestamp(log.createdAt, details.createdAt))
+        }
         val original = logs.record(key).executeAsOneOrNull()
         val addition = json.decodeFromString<ViewingAddition>(row.originalRequest)
         val safe = original != null && original.state == "blocked" && original.operationId == row.originalOperationId &&
             original.payload == row.originalRequest && compatible(original.movieStableId, stableKey(movie.id)) &&
-            unchanged(addition, original.movieStableId)
+            (unchanged(addition, original.movieStableId) || hasQueuedEdit(request, original.movieStableId))
         if (!safe) {
             logs.review(key, json.encodeToString(ViewingChange(reply.revision, movie, log)),
                 "${movie.title}: this device changed while the selected upload was syncing")
             db.viewingResolutionQueries.autoAttempt(key)
         } else {
-            val local = requireNotNull(original).movieStableId
+            val local = original.movieStableId
             identities.linkIdentity(stableKey(movie.id), local)
             require(identities.localIdentity(stableKey(movie.id)).executeAsOneOrNull() == local)
             db.approveIdentity(movie, local)
             logs.finish("sent", null, key)
-            log?.let { store.saveBaseline(it); store.personalSeed.considerNew(stableKey(it.id)) }
+            val reviews = db.viewingResolutionQueries
+            val held = reviews.heldOne(key).executeAsOneOrNull()
+            if (held != null && json.decodeFromString<ViewingChange>(held.payload) == ViewingChange(reply.revision, movie, log)) {
+                reviews.clearHeld(key)
+            }
+            log?.let {
+                store.saveBaseline(it)
+                if (request.details != null) store.acknowledgeMatchingEdit(local, it)
+                store.personalSeed.considerNew(stableKey(it.id))
+            }
         }
         q.remove(key)
     }

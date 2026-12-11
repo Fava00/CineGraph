@@ -10,12 +10,21 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.io.IOException
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.milliseconds
 
-enum class SyncStep(val label: String) { ENABLE("Enabling sync"), CHECK("Checking for changes"), UPLOAD("Sending changes"), REVIEW("Checking a review"), LOCAL("Processing local data") }
+enum class SyncStep(val label: String) {
+    ENABLE("Enabling sync"), CHECK("Checking for changes"), UPLOAD("Sending changes"), REVIEW(
+        "Checking a review"
+    ),
+    LOCAL("Processing local data")
+}
+
 enum class SyncFailureKind { SESSION, CONNECTION, RATE_LIMIT, SERVER, ACCESS, COMPATIBILITY, REJECTED, UNKNOWN }
 
-data class SyncFailure(val kind: SyncFailureKind, val step: SyncStep, val duringEnable: Boolean,
-    val httpStatus: Int?, val code: String?, val exceptionType: String, val timeMillis: Long) {
+data class SyncFailure(
+    val kind: SyncFailureKind, val step: SyncStep, val duringEnable: Boolean,
+    val httpStatus: Int?, val code: String?, val exceptionType: String, val timeMillis: Long
+) {
     fun message(): String {
         val saved = "Changes already saved remain on this device."
         return when (kind) {
@@ -33,11 +42,17 @@ data class SyncFailure(val kind: SyncFailureKind, val step: SyncStep, val during
 
 internal class SyncCallException(val step: SyncStep, cause: Exception) : Exception(cause)
 
-internal suspend fun <T> syncCall(step: SyncStep, block: suspend () -> T): T = try { block() }
-catch (error: CancellationException) { throw error }
-catch (error: SyncPausedException) { throw error }
-catch (error: SyncCallException) { throw error }
-catch (error: Exception) { throw SyncCallException(step, error) }
+internal suspend fun <T> syncCall(step: SyncStep, block: suspend () -> T): T = try {
+    block()
+} catch (error: CancellationException) {
+    throw error
+} catch (error: SyncPausedException) {
+    throw error
+} catch (error: SyncCallException) {
+    throw error
+} catch (error: Exception) {
+    throw SyncCallException(step, error)
+}
 
 internal suspend fun <T> retryTransientSyncCall(
     canRetry: () -> Boolean,
@@ -63,7 +78,11 @@ internal suspend fun <T> retryTransientSyncCall(
             if (!transient || attempt >= delays.size) throw error
             if (!canRetry()) throw SyncPausedException()
             onRetry(true)
-            try { delay(delays[attempt++]) } finally { onRetry(false) }
+            try {
+                delay(delays[attempt++].milliseconds)
+            } finally {
+                onRetry(false)
+            }
             if (!canRetry()) throw SyncPausedException()
         }
     }
@@ -77,9 +96,15 @@ internal fun classifySyncFailure(error: Exception, duringEnable: Boolean = false
     val step = if (duringEnable) SyncStep.ENABLE else call?.step ?: SyncStep.LOCAL
     val kind = when {
         cause is SyncSessionUnavailableException || rest?.statusCode == 401 ||
-            (cause is AuthRestException && cause.error in setOf("session_not_found", "session_expired", "refresh_token_not_found", "refresh_token_already_used")) -> SyncFailureKind.SESSION
+                (cause is AuthRestException && cause.error in setOf(
+                    "session_not_found",
+                    "session_expired",
+                    "refresh_token_not_found",
+                    "refresh_token_already_used"
+                )) -> SyncFailureKind.SESSION
+
         rest?.statusCode == 403 -> SyncFailureKind.ACCESS
-        code == "PGRST202" || code == "42883" || code == "42P01" || code == "PGRST205" -> SyncFailureKind.COMPATIBILITY
+        code == "CG001" || code == "PGRST202" || code == "42883" || code == "42P01" || code == "PGRST205" -> SyncFailureKind.COMPATIBILITY
         rest?.statusCode == 429 -> SyncFailureKind.RATE_LIMIT
         code in setOf("22023", "23514", "22007", "22008", "23505", "23503") -> SyncFailureKind.REJECTED
         rest != null && rest.statusCode in 500..599 -> SyncFailureKind.SERVER
@@ -87,7 +112,15 @@ internal fun classifySyncFailure(error: Exception, duringEnable: Boolean = false
         else -> SyncFailureKind.UNKNOWN
     }
     val exceptionType = cause::class.simpleName?.takeIf { it.matches(Regex("[A-Za-z0-9_]{1,80}")) } ?: "Exception"
-    return SyncFailure(kind, step, duringEnable, rest?.statusCode, code, exceptionType, Clock.System.now().toEpochMilliseconds())
+    return SyncFailure(
+        kind,
+        step,
+        duringEnable,
+        rest?.statusCode,
+        code,
+        exceptionType,
+        Clock.System.now().toEpochMilliseconds()
+    )
 }
 
 internal class DiagnosedWatchlistRemote(
@@ -99,6 +132,7 @@ internal class DiagnosedWatchlistRemote(
     override suspend fun pull(after: Long) = syncCall(SyncStep.CHECK) {
         retryTransientSyncCall(canRetry, onRetry) { timer.measure(SyncCheckOperation.WATCHLIST) { remote.pull(after) } }
     }
+
     override suspend fun push(operation: WatchlistPendingOperation, remoteId: String) = syncCall(SyncStep.UPLOAD) {
         retryTransientSyncCall(canRetry, onRetry) { remote.push(operation, remoteId) }
     }
@@ -110,16 +144,84 @@ internal class DiagnosedViewingRemote(
     private val canRetry: () -> Boolean = { true },
     private val onRetry: (Boolean) -> Unit = {}
 ) : ViewingRemote {
-    override suspend fun pull(after: Long) = syncCall(SyncStep.CHECK) {
-        retryTransientSyncCall(canRetry, onRetry) { timer.measure(SyncCheckOperation.VIEWING_HISTORY) { remote.pull(after) } }
+    private val uploads = if (viewingSyncDiagnosticsEnabled()) ViewingUploadTimings() else null
+
+    fun flushUploadTimings() = uploads?.flush()
+
+    private suspend fun <T> upload(operation: SyncCheckOperation, call: suspend () -> T): T {
+        var attempt = 0
+        return retryTransientSyncCall(canRetry, onRetry) {
+            attempt++
+            if (uploads == null) call() else uploads.measure(operation, attempt > 1, call)
+        }
     }
-    override suspend fun append(addition: ViewingAddition) = syncCall(SyncStep.UPLOAD) { retryTransientSyncCall(canRetry, onRetry) { remote.append(addition) } }
-    override suspend fun resolve(request: ViewingResolutionRequest) = syncCall(SyncStep.REVIEW) { remote.resolve(request) }
-    override suspend fun mutate(request: ViewingMutationRequest) = syncCall(SyncStep.UPLOAD) { retryTransientSyncCall(canRetry, onRetry) { remote.mutate(request) } }
-    override suspend fun resolveDeleted(request: DeletedViewingResolutionRequest) = syncCall(SyncStep.REVIEW) { remote.resolveDeleted(request) }
-    override suspend fun appendRating(addition: RatingOnlyAddition) = syncCall(SyncStep.UPLOAD) { retryTransientSyncCall(canRetry, onRetry) { remote.appendRating(addition) } }
+
+    override suspend fun pull(after: Long) = syncCall(SyncStep.CHECK) {
+        retryTransientSyncCall(canRetry, onRetry) {
+            timer.measure(SyncCheckOperation.VIEWING_HISTORY) {
+                remote.pull(
+                    after
+                )
+            }
+        }
+    }
+
+    override suspend fun append(addition: ViewingAddition) = syncCall(SyncStep.UPLOAD) {
+        upload(if (addition.logId == null) SyncCheckOperation.WATCHED_ADD else SyncCheckOperation.VIEWING_ADD) {
+            remote.append(addition)
+        }
+    }
+
+    override suspend fun resolve(request: ViewingResolutionRequest) =
+        syncCall(SyncStep.REVIEW) { remote.resolve(request) }
+
+    override suspend fun mutate(request: ViewingMutationRequest) = syncCall(SyncStep.UPLOAD) {
+        upload(if (request.delete) SyncCheckOperation.VIEWING_DELETE else SyncCheckOperation.VIEWING_UPDATE) {
+            remote.mutate(request)
+        }
+    }
+
+    override suspend fun resolveDeleted(request: DeletedViewingResolutionRequest) =
+        syncCall(SyncStep.REVIEW) { remote.resolveDeleted(request) }
+
+    override suspend fun appendRating(addition: RatingOnlyAddition) =
+        syncCall(SyncStep.UPLOAD) { retryTransientSyncCall(canRetry, onRetry) { remote.appendRating(addition) } }
+
     override suspend fun findViewing(id: String) = syncCall(SyncStep.REVIEW) { remote.findViewing(id) }
-    override suspend fun restoreFilm(request: FilmRestoreRequest) = syncCall(SyncStep.REVIEW) { remote.restoreFilm(request) }
-    override suspend fun appendSelected(request: SelectedViewingRequest) = syncCall(SyncStep.UPLOAD) { retryTransientSyncCall(canRetry, onRetry) { remote.appendSelected(request) } }
-    override suspend fun findFilmCandidates(addition: ViewingAddition, linkedRemoteId: String?) = syncCall(SyncStep.REVIEW) { remote.findFilmCandidates(addition, linkedRemoteId) }
+    override suspend fun existingViewingIds(ids: List<String>) = syncCall(SyncStep.REVIEW) {
+        retryTransientSyncCall(canRetry, onRetry) { remote.existingViewingIds(ids) }
+    }
+
+    override suspend fun restoreFilm(request: FilmRestoreRequest) =
+        syncCall(SyncStep.REVIEW) { remote.restoreFilm(request) }
+
+    override suspend fun appendSelected(request: SelectedViewingRequest) =
+        syncCall(SyncStep.UPLOAD) { upload(SyncCheckOperation.SELECTED_ADD) { remote.appendSelected(request) } }
+
+    override suspend fun appendRelinked(request: RelinkedViewingRequest) =
+        syncCall(SyncStep.UPLOAD) { retryTransientSyncCall(canRetry, onRetry) { remote.appendRelinked(request) } }
+
+    override suspend fun appendSeparate(request: SeparateFilmViewingRequest) =
+        syncCall(SyncStep.UPLOAD) { retryTransientSyncCall(canRetry, onRetry) { remote.appendSeparate(request) } }
+
+    override suspend fun resolveViewingPair(request: ViewingPairChoiceRequest) =
+        syncCall(SyncStep.REVIEW) { retryTransientSyncCall(canRetry, onRetry) { remote.resolveViewingPair(request) } }
+
+    override suspend fun mergeAccountFilms(request: AccountFilmMergeRequest) =
+        syncCall(SyncStep.REVIEW) { retryTransientSyncCall(canRetry, onRetry) { remote.mergeAccountFilms(request) } }
+
+    override suspend fun filmMergeSnapshots(first: String, second: String) = syncCall(SyncStep.REVIEW) {
+        retryTransientSyncCall(canRetry, onRetry) {
+            remote.filmMergeSnapshots(
+                first,
+                second
+            )
+        }
+    }
+
+    override suspend fun appendSelectedRating(request: SelectedRatingRequest) =
+        syncCall(SyncStep.UPLOAD) { retryTransientSyncCall(canRetry, onRetry) { remote.appendSelectedRating(request) } }
+
+    override suspend fun findFilmCandidates(addition: ViewingAddition, linkedRemoteId: String?) =
+        syncCall(SyncStep.REVIEW) { remote.findFilmCandidates(addition, linkedRemoteId) }
 }

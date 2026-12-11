@@ -1,7 +1,9 @@
 package com.martonegyed.presentation.account
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -56,24 +58,54 @@ fun WatchlistSyncCard(worker: WatchlistSyncWorker) {
         text = { Text("Your watchlist and the film identifiers needed to match it will be sent to your private CineGraph account. Cloud watchlist changes will download here. Conflicting changes will ask for your decision.") },
         confirmButton = { TextButton(onClick = { confirmEnable = false; worker.enable() }) { Text("Enable sync") } },
         dismissButton = { TextButton(onClick = { confirmEnable = false }) { Text("Cancel") } })
-    val conflict = state.conflicts.firstOrNull()
-    if (review && conflict != null) AlertDialog(onDismissRequest = { review = false },
+    if (review) WatchlistSyncReview(worker) { review = false }
+}
+
+@Composable
+internal fun WatchlistSyncReview(worker: WatchlistSyncWorker, entryKey: String? = null, close: () -> Unit) {
+    val state by worker.state.collectAsState()
+    val conflict = if (entryKey == null) state.conflicts.firstOrNull() else state.conflicts.firstOrNull { it.key == entryKey }
+    if (conflict == null) {
+        LaunchedEffect(Unit) { close() }
+        return
+    }
+    var filmChoice by remember(conflict.key) { mutableStateOf<String?>(null) }
+    SyncReviewLayout(inline = entryKey != null, onDismissRequest = close,
         title = { Text(conflict.title) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Choose which watchlist state to keep. Your ratings and viewing logs will not change.")
                 Text("This device: " + when (conflict.local) { true -> "On watchlist"; false -> "Not on watchlist"; null -> "Film identity needs linking" })
                 Text("Cloud: " + when (conflict.cloud) { true -> "On watchlist"; false -> "Not on watchlist"; null -> "No cloud record" })
+                if (conflict.pendingUpload) Text("A watchlist upload is pending for this film. Sync it before choosing a version.")
+                if (conflict.needsFilmChoice) {
+                    Text("Choose the film on this device that matches the account film.")
+                    conflict.candidates.forEach { candidate ->
+                        OutlinedCard(onClick = { filmChoice = candidate.id }, enabled = candidate.selectable && !state.busy,
+                            modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(10.dp)) {
+                                Text(candidate.title + if (candidate.year > 0) " (${candidate.year})" else "")
+                                Text(if (!candidate.selectable) "Identifiers or account link disagree" else if (filmChoice == candidate.id) "Selected" else "Choose this film", style = MaterialTheme.typography.bodySmall)
+                                candidate.tmdbId?.let { Text("TMDB $it", style = MaterialTheme.typography.bodySmall) }
+                                candidate.imdbId?.let { Text("IMDb $it", style = MaterialTheme.typography.bodySmall) }
+                                candidate.letterboxdUri?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                                Text(if (candidate.inWatchlist) "On watchlist" else "Not on watchlist", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                    filmChoice?.takeIf { id -> conflict.candidates.any { it.id == id && it.selectable } }?.let { id ->
+                        Button(onClick = { worker.chooseFilm(conflict, id); filmChoice = null }, enabled = !state.busy) { Text("Confirm film") }
+                    }
+                }
                 Text("${state.conflicts.size} remaining", style = MaterialTheme.typography.labelMedium)
                 state.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
-        confirmButton = { TextButton(onClick = { worker.resolve(conflict.key, false) }, enabled = !state.busy) { Text("Use cloud") } },
+        confirmButton = { if (!conflict.needsFilmChoice) TextButton(onClick = { worker.resolve(conflict, false) }, enabled = !state.busy && !conflict.pendingUpload) { Text("Use cloud") } },
         dismissButton = {
             Row {
-                TextButton(onClick = { review = false }) { Text("Later") }
-                if (conflict.canKeepLocal) TextButton(onClick = { worker.resolve(conflict.key, true) }, enabled = !state.busy) { Text("Keep this device") }
+                TextButton(onClick = close) { Text("Decide later") }
+                if (conflict.canKeepLocal) TextButton(onClick = { worker.resolve(conflict, true) }, enabled = !state.busy && !conflict.pendingUpload) { Text("Keep this device") }
             }
         })
-    LaunchedEffect(state.conflicts.isEmpty()) { if (state.conflicts.isEmpty()) review = false }
 }

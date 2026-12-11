@@ -4,11 +4,13 @@ import com.martonegyed.data.local.catalog.MovieMetadataWriter
 
 import com.martonegyed.data.database.CineGraphDatabase
 import com.martonegyed.data.remote.TmdbApiService
+import com.martonegyed.data.remote.TmdbBulkRequest
 import com.martonegyed.data.remote.TmdbMovieDetailsResponse
 import com.martonegyed.domain.model.Movie
 import com.martonegyed.domain.model.MovieLog
 import com.martonegyed.domain.model.Person
 import com.martonegyed.domain.model.SimilarMovie
+import com.martonegyed.domain.repository.MovieCardMetadata
 import com.martonegyed.domain.repository.MovieDetailsRepository
 import com.martonegyed.domain.repository.MoviePersonalState
 import app.cash.sqldelight.coroutines.asFlow
@@ -19,6 +21,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.Json
 
 class SqlDelightMovieDetailsRepository(
@@ -30,6 +34,27 @@ class SqlDelightMovieDetailsRepository(
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
+    }
+    private val cardRequests = Semaphore(3)
+
+    override suspend fun getCardMetadata(tmdbId: Int, known: MovieCardMetadata): MovieCardMetadata =
+        withContext(dispatcher) {
+            if (known.posterPath != null && known.runtimeMinutes != null) return@withContext known
+            val cached = database.movieEntityQueries.getMovieCardMetadataByTmdbId(tmdbId.toString()).executeAsOneOrNull()
+            val poster = known.posterPath ?: cached?.posterPath?.takeIf { it.isNotBlank() }
+            val runtime = known.runtimeMinutes ?: cached?.runtimeMinutes?.toInt()?.takeIf { it > 0 }
+            if (poster != null && runtime != null) return@withContext MovieCardMetadata(poster, runtime)
+            val remote = cardRequests.withPermit { withContext(TmdbBulkRequest) { tmdbService.getMovieCard(tmdbId) } }
+            MovieCardMetadata(poster ?: remote?.posterPath?.takeIf { it.isNotBlank() },
+                runtime ?: remote?.runtime?.takeIf { it > 0 })
+        }
+
+    override suspend fun findTmdbIdByImdbId(imdbId: String): Int? = withContext(dispatcher) {
+        require(imdbId.matches(Regex("tt[0-9]+")))
+        val localId = database.movieEntityQueries.getMovieIdByImdbId(imdbId).executeAsOneOrNull()
+        val cachedTmdbId = localId?.let { database.movieEntityQueries.getMovieById(it).executeAsOneOrNull()?.tmdbId }
+        cachedTmdbId?.toIntOrNull()?.takeIf { it > 0 }
+            ?: tmdbService.findByImdbId(imdbId)?.movieResults?.singleOrNull()?.id?.takeIf { it > 0 }
     }
 
     override suspend fun getLogs(movieId: Long): List<MovieLog> = withContext(dispatcher) {

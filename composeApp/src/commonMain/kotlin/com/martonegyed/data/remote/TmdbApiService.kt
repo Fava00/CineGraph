@@ -41,6 +41,13 @@ data class TmdbFindResponse(
 )
 
 @Serializable
+internal data class TmdbMovieCard(
+    val id: Int,
+    @SerialName("poster_path") val posterPath: String? = null,
+    val runtime: Int? = null
+)
+
+@Serializable
 data class TmdbExternalIds(@SerialName("imdb_id") val imdbId: String? = null)
 
 @Serializable
@@ -252,6 +259,16 @@ class TmdbApiService(private val client: HttpClient, val scheduler: TmdbRequestS
 
     private val apiKey = BuildKonfig.TMDB_API_KEY
     private val baseUrl = "https://api.themoviedb.org/3"
+
+    internal suspend fun getMovieCard(tmdbId: Int): TmdbMovieCard? =
+        try {
+            limitedGet("$baseUrl/movie/$tmdbId") { parameter("api_key", apiKey) }
+                .body<TmdbMovieCard>().takeIf { it.id == tmdbId }
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
 
     suspend fun searchMovie(query: String, year: Int = 0): TmdbSearchResponse? {
         return try {

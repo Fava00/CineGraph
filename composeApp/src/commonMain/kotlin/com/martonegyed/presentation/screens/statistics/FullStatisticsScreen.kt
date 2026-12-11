@@ -12,20 +12,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -40,6 +38,8 @@ import com.martonegyed.presentation.analytics.StatRange
 import com.martonegyed.presentation.components.statistics.StatisticsResultCard
 import com.martonegyed.presentation.screens.movies.CollectionType
 import com.martonegyed.presentation.screens.movies.MovieCollectionScreen
+import com.martonegyed.presentation.components.common.AppTopBar
+import com.martonegyed.presentation.components.common.AppSearchField
 
 data class FullStatisticsScreen(
     val entityType: StatEntityType,
@@ -57,6 +57,7 @@ data class FullStatisticsScreen(
         val model = koinScreenModel<FullStatisticsScreenModel>()
         val state by model.state.collectAsState()
         val listState = rememberLazyListState()
+        val lastLaidOutQuery = rememberSaveable { mutableStateOf(state.query) }
         val label = when (entityType) {
             StatEntityType.DIRECTORS -> "Directors"
             StatEntityType.ACTORS -> "Actors"
@@ -73,35 +74,33 @@ data class FullStatisticsScreen(
         }
 
         LaunchedEffect(this) { model.init(this@FullStatisticsScreen) }
-        LaunchedEffect(state.query, matches, ranking) { listState.scrollToItem(0) }
+        LaunchedEffect(state.query, state.isSearching) {
+            if (!state.isSearching && lastLaidOutQuery.value != state.query) {
+                listState.scrollToItem(0)
+                lastLaidOutQuery.value = state.query
+            }
+        }
 
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
-                TopAppBar(
+                AppTopBar(
                     title = { Text("All $label") },
                     navigationIcon = {
                         IconButton(onClick = { navigator.pop() }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                         }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        titleContentColor = MaterialTheme.colorScheme.onPrimary,
-                        navigationIconContentColor = MaterialTheme.colorScheme.onPrimary
-                    )
+                    }
                 )
             }
         ) { padding ->
             Column(Modifier.fillMaxSize().padding(padding), horizontalAlignment = Alignment.CenterHorizontally) {
                 Column(Modifier.fillMaxWidth().widthIn(max = 1000.dp).padding(horizontal = 16.dp)) {
-                    OutlinedTextField(
+                    AppSearchField(
                         value = state.query,
                         onValueChange = model::setQuery,
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        label = { Text("Search $label") },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) }
+                        label = "Search $label",
+                        modifier = Modifier.fillMaxWidth()
                     )
                     Text(
                         text = when {

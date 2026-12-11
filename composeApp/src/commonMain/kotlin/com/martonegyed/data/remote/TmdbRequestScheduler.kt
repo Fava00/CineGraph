@@ -12,6 +12,7 @@ import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.milliseconds
 
 object TmdbBulkRequest : AbstractCoroutineContextElement(Key) {
     object Key : CoroutineContext.Key<TmdbBulkRequest>
@@ -24,6 +25,7 @@ class TmdbRequestScheduler(
     private val jitter: () -> Long = { Random.nextLong(100, 351) }
 ) {
     private class Ticket(val key: String, var interactive: Boolean)
+
     private val lock = Mutex()
     private val queue = mutableListOf<Ticket>()
     private var active = 0
@@ -75,7 +77,7 @@ class TmdbRequestScheduler(
                     ready to changed.value
                 }
                 if (acquired) return
-                withTimeoutOrNull(wait) { changed.first { it != revision } }
+                withTimeoutOrNull(wait.milliseconds) { changed.first { it != revision } }
             }
         } finally {
             withContext(NonCancellable) { lock.withLock { queue.remove(ticket); changed.value++ } }
@@ -95,13 +97,19 @@ class TmdbRequestScheduler(
                     return response
                 }
                 val supplied = response.headers["Retry-After"]
-                val wait = supplied?.trim()?.toLongOrNull()?.takeIf { it >= 0 }?.let { it.coerceAtMost(Long.MAX_VALUE / 1000) * 1000 }
-                    ?: supplied?.let { runCatching { it.fromHttpToGmtDate().timestamp - now() }.getOrNull()?.coerceAtLeast(0) }
+                val wait = supplied?.trim()?.toLongOrNull()?.takeIf { it >= 0 }
+                    ?.let { it.coerceAtMost(Long.MAX_VALUE / 1000) * 1000 }
+                    ?: supplied?.let {
+                        runCatching { it.fromHttpToGmtDate().timestamp - now() }.getOrNull()?.coerceAtLeast(0)
+                    }
                     ?: ((1_000L shl attempt) + jitter())
                 lock.withLock {
                     cooldownUntil = maxOf(cooldownUntil, now() + wait.coerceAtMost(Long.MAX_VALUE - now()))
                     if (attempt == 2) failures.add(key)
-                    mutable.value = TmdbRequestStatus(cooldownUntil, if (failures.isNotEmpty()) "TMDB is busy. Unfinished movie details remain available for retry." else null)
+                    mutable.value = TmdbRequestStatus(
+                        cooldownUntil,
+                        if (failures.isNotEmpty()) "TMDB is busy. Unfinished movie details remain available for retry." else null
+                    )
                     changed.value++
                 }
             } finally {

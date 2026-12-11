@@ -23,7 +23,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.LocalDate
-import kotlin.collections.emptyList
 
 private data class WrappedYear(val year: Int?) : AnalyticsCacheKey<YearInReviewState> {
     override fun dependencies(source: AnalyticsSnapshot): Any = AnalyticsFilters.filterMoviesByYear(source.viewings, year)

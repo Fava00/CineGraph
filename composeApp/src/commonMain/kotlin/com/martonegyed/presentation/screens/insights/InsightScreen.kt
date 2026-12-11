@@ -5,8 +5,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Map
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.StarOutline
 import androidx.compose.material3.*
@@ -16,11 +16,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cafe.adriel.voyager.core.screen.Screen
+import cafe.adriel.voyager.core.screen.uniqueScreenKey
 import cafe.adriel.voyager.koin.koinScreenModel
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
 import com.martonegyed.core.ui.adaptive.AdaptiveLayout
-import com.martonegyed.presentation.components.common.AppDrawer
+import com.martonegyed.presentation.analytics.StatRange
+import com.martonegyed.presentation.components.common.AppBackButton
+import com.martonegyed.presentation.components.common.AppTopBar
+import com.martonegyed.presentation.components.common.AppSectionTabs
+import cafe.adriel.voyager.navigator.Navigator
+import org.koin.core.parameter.parametersOf
 import com.martonegyed.presentation.components.insights.InsightModeStrip
 import com.martonegyed.presentation.components.statistics.RangeFilterRow
 import com.martonegyed.presentation.components.statistics.RangeFilterSkeleton
@@ -34,9 +40,9 @@ import com.martonegyed.presentation.screens.insights.sections.MapSectionSkeleton
 import com.martonegyed.presentation.screens.insights.sections.RatingsInsightSection
 import com.martonegyed.presentation.screens.insights.sections.RatingsSectionSkeleton
 import com.martonegyed.presentation.components.analytics.*
-import kotlinx.coroutines.launch
 
 enum class InsightMode(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
+    OVERVIEW("Overview", Icons.Default.Insights),
     RATINGS("Ratings", Icons.Default.StarOutline),
     DECADE("Decade", Icons.Default.Schedule),
     DUOS("Duos", Icons.Default.Groups),
@@ -68,170 +74,112 @@ data class DuoRow(
     val rightPhotoPath: String? = null
 )
 
-class InsightsScreen : Screen {
+
+class InsightsScreen(private val mode: InsightMode? = null) : Screen {
+    override val key: String = uniqueScreenKey
 
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
-        val drawerState = rememberDrawerState(DrawerValue.Closed)
-        val scope = rememberCoroutineScope()
-        val screenModel = koinScreenModel<InsightsScreenModel>()
-        val uiState by screenModel.state.collectAsState()
+        val sharedPeriod = LocalInsightPeriod.current
+        val screenModel = koinScreenModel<InsightsScreenModel>(parameters = { parametersOf(mode, sharedPeriod?.period) })
+        val requested by screenModel.state.collectAsState()
+        val period = sharedPeriod?.period
+        LaunchedEffect(period) {
+            if (period != null) screenModel.setRange(period.range, period.year, period.month)
+        }
+        val onRangeChange: (StatRange, Int?, Int?) -> Unit = { range, year, month ->
+            if (sharedPeriod != null) {
+                sharedPeriod.setPeriod(InsightPeriod(range, year, month).normalized(requested.availableYears, requested.availableMonthsByYear))
+            } else screenModel.setRange(range, year, month)
+        }
+        val content = rememberAnalyticsResult(requested, !requested.isInitialLoading && !requested.isSectionLoading)
+            ?.takeIf { it.selectedMode == requested.selectedMode }
+        val updating = content != null && requested.isSectionLoading
+        val selected = requested.selectedMode
 
-        val content = rememberAnalyticsResult(uiState, !uiState.isInitialLoading && !uiState.isSectionLoading)
-            ?.takeIf { it.selectedMode == uiState.selectedMode }
-        val showPlaceholder = content == null
-        val rendered = content ?: uiState
-
-        ModalNavigationDrawer(
-            drawerState = drawerState,
-            drawerContent = {
-                AppDrawer(
-                    navigator = navigator,
-                    currentScreen = this@InsightsScreen,
-                    closeDrawer = { scope.launch { drawerState.close() } }
-                )
-            }
-        ) {
-            Scaffold(
-                containerColor = MaterialTheme.colorScheme.background,
-                topBar = {
-                    TopAppBar(
-                        title = {
-                            Text(
-                                text = "Insights",
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        },
-                        navigationIcon = {
-                            IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                                Icon(Icons.Default.Menu, contentDescription = "Menu")
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.surface
-                        )
-                    )
+        Scaffold(topBar = { InsightsSectionTopBar(navigator) }) { padding ->
+            AdaptiveLayout(Modifier.fillMaxSize().padding(padding)) { adaptive ->
+                val scaffold = adaptive.tokens.scaffold
+                val width = when {
+                    adaptive.window.isExpanded -> 1200.dp
+                    adaptive.window.isMedium -> 920.dp
+                    else -> scaffold.maxCenteredContentWidth
                 }
-            ) { padding ->
-                AdaptiveLayout(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding)
-                ) { adaptive ->
+                val compact = adaptive.window.isCompact
+                val range = period?.normalized(requested.availableYears, requested.availableMonthsByYear)
+                    ?: InsightPeriod(requested.selectedRange, requested.selectedYear, requested.selectedMonth)
 
-                    val scaffold = adaptive.tokens.scaffold
-                    val contentMaxWidth = when {
-                        adaptive.window.isExpanded -> 1200.dp
-                        adaptive.window.isMedium -> 920.dp
-                        else -> scaffold.maxCenteredContentWidth
-                    }
-                    val isCompact = adaptive.window.isCompact
-
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.TopCenter
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    LazyColumn(
+                        modifier = Modifier.widthIn(max = width).fillMaxSize(),
+                        contentPadding = PaddingValues(scaffold.horizontalPadding, scaffold.verticalPadding),
+                        verticalArrangement = Arrangement.spacedBy(scaffold.sectionSpacing)
                     ) {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .widthIn(max = contentMaxWidth),
-                            contentPadding = PaddingValues(
-                                horizontal = scaffold.horizontalPadding,
-                                vertical = scaffold.verticalPadding
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(scaffold.sectionSpacing)
-                        ) {
-                            item {
-                                InsightModeStrip(
-                                    selected = uiState.selectedMode,
-                                    onSelect = { screenModel.setMode(it) }
-                                )
-                            }
-
-                            item {
-                                if (uiState.isRangeLoading) {
-                                    RangeFilterSkeleton(compact = isCompact)
-                                } else {
-                                    RangeFilterRow(
-                                        range = uiState.selectedRange,
-                                        selectedYear = uiState.selectedYear,
-                                        selectedMonth = uiState.selectedMonth,
-                                        availableYears = uiState.availableYears,
-                                        availableMonthsForSelectedYear = uiState.availableMonthsByYear[uiState.selectedYear].orEmpty(),
-                                        onRangeChange = screenModel::setRange,
-                                        compact = isCompact
-                                    )
-                                }
-                            }
-
-                            if (uiState.selectedMode == InsightMode.DUOS) {
-                                duosInsightItems(uiState, content, navigator, screenModel::setDuoType)
-                            } else item(key = "insight-${uiState.selectedMode}") {
-                                Box(Modifier.analyticsUpdating(!showPlaceholder && uiState.isSectionLoading)) {
-                                    when (uiState.selectedMode) {
-                                        InsightMode.RATINGS -> {
-                                            if (showPlaceholder) {
-                                                RatingsSectionSkeleton()
-                                            } else {
-                                                RatingsInsightSection(
-                                                    distribution = rendered.ratingDistribution,
-                                                    compact = adaptive.window.isCompact,
-                                                    medium = adaptive.window.isMedium,
-                                                    selectedRange = rendered.selectedRange,
-                                                    selectedYear = rendered.selectedYear,
-                                                    selectedMonth = rendered.selectedMonth,
-                                                    navigator = navigator
-                                                )
-                                            }
-                                        }
-
-                                        InsightMode.DUOS -> Unit
-
-                                        InsightMode.DECADE -> {
-                                            if (showPlaceholder) {
-                                                DecadeSectionSkeleton()
-                                            } else {
-                                                DecadeInsightSection(
-                                                    buckets = rendered.decadeBuckets,
-                                                    navigator = navigator,
-                                                    selectedRange = rendered.selectedRange,
-                                                    selectedYear = rendered.selectedYear,
-                                                    selectedMonth = rendered.selectedMonth,
-                                                )
-                                            }
-                                        }
-
-                                        InsightMode.HABITS -> {
-                                            if (showPlaceholder) {
-                                                HabitsSectionSkeleton()
-                                            } else {
-                                                HabitsInsightSection(summary = rendered.habitsSummary)
-                                            }
-                                        }
-
-                                        InsightMode.MAP -> {
-                                            if (showPlaceholder) {
-                                                MapSectionSkeleton()
-                                            } else {
-                                                MapInsightSection(
-                                                    rows = rendered.mapCountries,
-                                                    navigator = navigator,
-                                                    range = rendered.selectedRange,
-                                                    year = rendered.selectedYear,
-                                                    month = rendered.selectedMonth
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
+                        if (mode == null) {
+                            item { InsightModeStrip(selected = selected, onSelect = screenModel::setMode) }
+                        }
+                        item(key = "viewing-period") {
+                            if (requested.isRangeLoading) RangeFilterSkeleton(compact = compact)
+                            else RangeFilterRow(
+                                range = range.range,
+                                selectedYear = range.year,
+                                selectedMonth = range.month,
+                                availableYears = requested.availableYears,
+                                availableMonthsForSelectedYear = requested.availableMonthsByYear[range.year].orEmpty(),
+                                onRangeChange = onRangeChange,
+                                compact = compact
+                            )
+                        }
+                        if (selected == InsightMode.OVERVIEW || selected == InsightMode.RATINGS) item(key = "ratings") {
+                            Box(Modifier.analyticsUpdating(updating)) {
+                                if (content == null) RatingsSectionSkeleton()
+                                else RatingsInsightSection(content.ratingDistribution, compact, adaptive.window.isMedium,
+                                    content.selectedRange, content.selectedYear, content.selectedMonth, navigator)
                             }
                         }
-                        AnalyticsRefreshIndicator(!showPlaceholder && uiState.isSectionLoading)
+                        if (selected == InsightMode.OVERVIEW || selected == InsightMode.DECADE) item(key = "release-decades") {
+                            Box(Modifier.analyticsUpdating(updating)) {
+                                if (content == null) DecadeSectionSkeleton()
+                                else DecadeInsightSection(content.decadeBuckets, content.selectedRange,
+                                    content.selectedYear, content.selectedMonth, navigator)
+                            }
+                        }
+                        if (selected == InsightMode.OVERVIEW || selected == InsightMode.HABITS) item(key = "viewing-habits") {
+                            Box(Modifier.analyticsUpdating(updating)) {
+                                if (content == null) HabitsSectionSkeleton()
+                                else HabitsInsightSection(content.habitsSummary)
+                            }
+                        }
+                        if (selected == InsightMode.DUOS) {
+                            duosInsightItems(requested, content, navigator, screenModel::setDuoType)
+                        }
+                        if (selected == InsightMode.MAP) item(key = "map") {
+                            Box(Modifier.analyticsUpdating(updating)) {
+                                if (content == null) MapSectionSkeleton()
+                                else MapInsightSection(content.mapCountries, navigator, content.selectedRange,
+                                    content.selectedYear, content.selectedMonth)
+                            }
+                        }
                     }
+                    AnalyticsRefreshIndicator(updating)
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun InsightsSectionTopBar(navigator: Navigator, trailing: @Composable () -> Unit = {}) {
+    Column {
+        AppTopBar(
+            showGlobalSearch = true,
+            title = { Text("Insights", fontWeight = FontWeight.SemiBold) },
+            navigationIcon = { AppBackButton(navigator) }
+        )
+        AppSectionTabs()
+        trailing()
     }
 }

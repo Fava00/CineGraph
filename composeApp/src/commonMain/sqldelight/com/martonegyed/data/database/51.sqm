@@ -1,0 +1,7 @@
+CREATE TABLE IF NOT EXISTS CustomListSharing (
+    listId INTEGER PRIMARY KEY NOT NULL REFERENCES CustomList(id) ON DELETE CASCADE,
+    publicationId TEXT NOT NULL UNIQUE,
+    audience TEXT NOT NULL CHECK(audience IN ('private','friends','public')),
+    revision INTEGER NOT NULL,
+    publishedRevision INTEGER NOT NULL DEFAULT 0
+);

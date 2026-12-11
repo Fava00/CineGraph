@@ -6,7 +6,6 @@ import com.martonegyed.domain.repository.AnalyticsRepository
 import com.martonegyed.presentation.analytics.AnalyticsEntityAggregator
 import com.martonegyed.presentation.analytics.AnalyticsFilters
 import com.martonegyed.presentation.analytics.AnalyticsSharedModels.AnalyticsEntityMetric
-import com.martonegyed.presentation.analytics.StatRange
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -17,6 +16,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.time.Duration.Companion.milliseconds
 
 data class FullStatisticsState(
     val isLoading: Boolean = true,
@@ -48,12 +48,16 @@ class FullStatisticsScreenModel(
         observationJob = screenModelScope.launch {
             repository.observeSnapshots().collectLatest { source ->
                 val previous = _state.value
-                _state.value = previous.copy(isLoading = previous.ranking == null,
-                    isUpdating = previous.ranking != null, error = null)
+                _state.value = previous.copy(
+                    isLoading = previous.ranking == null,
+                    isUpdating = previous.ranking != null, error = null
+                )
                 try {
                     val ranking = withContext(calculationDispatcher) {
-                        val viewings = AnalyticsFilters.filterMoviesByRange(source.viewings,
-                            screen.range, screen.year, screen.month)
+                        val viewings = AnalyticsFilters.filterMoviesByRange(
+                            source.viewings,
+                            screen.range, screen.year, screen.month
+                        )
                         buildRanking(viewings, screen)
                     }
                     searchJob?.cancel()
@@ -61,13 +65,17 @@ class FullStatisticsScreenModel(
                     val matches = if (query.isBlank()) null else withContext(calculationDispatcher) {
                         ranking.search(query)
                     }
-                    _state.value = _state.value.copy(isLoading = false, isUpdating = false,
-                        isSearching = false, ranking = ranking, matches = matches, error = null)
+                    _state.value = _state.value.copy(
+                        isLoading = false, isUpdating = false,
+                        isSearching = false, ranking = ranking, matches = matches, error = null
+                    )
                 } catch (exception: CancellationException) {
                     throw exception
                 } catch (exception: Exception) {
-                    _state.value = _state.value.copy(isLoading = false, isUpdating = false,
-                        isSearching = false, error = exception.message ?: "Could not load ranking")
+                    _state.value = _state.value.copy(
+                        isLoading = false, isUpdating = false,
+                        isSearching = false, error = exception.message ?: "Could not load ranking"
+                    )
                 }
             }
         }
@@ -83,7 +91,7 @@ class FullStatisticsScreenModel(
         _state.value = _state.value.copy(query = query, matches = IntArray(0), isSearching = ranking != null)
         if (ranking == null) return
         searchJob = screenModelScope.launch {
-            delay(180)
+            delay(180.milliseconds)
             val matches = withContext(calculationDispatcher) { ranking.search(query) }
             if (_state.value.ranking === ranking && _state.value.query == query) {
                 _state.value = _state.value.copy(matches = matches, isSearching = false)
@@ -101,19 +109,34 @@ class FullStatisticsScreenModel(
         selection = null
     }
 
-    private suspend fun buildRanking(movies: List<Movie>, screen: FullStatisticsScreen): AnalyticsEntityAggregator.FullRanking {
+    private suspend fun buildRanking(
+        movies: List<Movie>,
+        screen: FullStatisticsScreen
+    ): AnalyticsEntityAggregator.FullRanking {
         val metric = AnalyticsEntityMetric.valueOf(screen.metric.name)
         return when (screen.entityType) {
-            StatEntityType.DIRECTORS -> AnalyticsEntityAggregator.fullRanking(movies, { it.directors },
+            StatEntityType.DIRECTORS -> AnalyticsEntityAggregator.fullRanking(
+                movies, { it.directors },
                 { it.name }, metric, { it.profilePath })
-            StatEntityType.ACTORS -> AnalyticsEntityAggregator.fullRanking(movies, { it.actors.orEmpty() },
+
+            StatEntityType.ACTORS -> AnalyticsEntityAggregator.fullRanking(
+                movies, { it.actors.orEmpty() },
                 { it.name }, metric, { it.profilePath })
-            StatEntityType.GENRES -> AnalyticsEntityAggregator.fullRanking(movies, { it.genres.orEmpty() },
-                { it }, metric)
-            StatEntityType.STUDIOS -> AnalyticsEntityAggregator.fullRanking(movies, { it.studios.orEmpty() },
-                { it }, metric)
-            StatEntityType.COUNTRIES -> AnalyticsEntityAggregator.fullRanking(movies,
-                { it.productionCountries.orEmpty() }, { it }, metric)
+
+            StatEntityType.GENRES -> AnalyticsEntityAggregator.fullRanking(
+                movies, { it.genres.orEmpty() },
+                { it }, metric
+            )
+
+            StatEntityType.STUDIOS -> AnalyticsEntityAggregator.fullRanking(
+                movies, { it.studios.orEmpty() },
+                { it }, metric
+            )
+
+            StatEntityType.COUNTRIES -> AnalyticsEntityAggregator.fullRanking(
+                movies,
+                { it.productionCountries.orEmpty() }, { it }, metric
+            )
         }
     }
 }

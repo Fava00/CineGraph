@@ -7,9 +7,8 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 
-@OptIn(ExperimentalCoroutinesApi::class)
 internal fun CineGraphDatabase.localLibraryChanges() = merge(
-    movieEntityQueries.syncLocalMovieActivity().asFlow().drop(1).map { Unit },
-    movieEntityQueries.syncLocalLogActivity().asFlow().drop(1).map { Unit },
-    movieEntityQueries.syncLocalLibraryActivity().asFlow().drop(1).map { Unit }
+    movieEntityQueries.syncLocalMovieActivity().asFlow().drop(1).map { },
+    movieEntityQueries.syncLocalLogActivity().asFlow().drop(1).map { },
+    movieEntityQueries.syncLocalLibraryActivity().asFlow().drop(1).map {  }
 )

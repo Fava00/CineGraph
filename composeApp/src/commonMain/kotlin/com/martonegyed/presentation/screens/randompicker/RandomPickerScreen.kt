@@ -10,7 +10,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.LocalMovies
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -26,11 +25,14 @@ import cafe.adriel.voyager.navigator.currentOrThrow
 import com.martonegyed.core.ui.adaptive.AdaptiveLayout
 import com.martonegyed.core.util.MovieListDisplayModel
 import com.martonegyed.domain.model.Movie
-import com.martonegyed.presentation.components.common.AppDrawer
+import com.martonegyed.presentation.components.common.AppSectionTabs
+import com.martonegyed.presentation.components.common.AppBackButton
+import com.martonegyed.presentation.components.common.AppTopBar
 import com.martonegyed.presentation.components.common.cards.MovieCard
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
 
 class RandomPickerScreen : Screen {
 
@@ -38,7 +40,6 @@ class RandomPickerScreen : Screen {
     @Composable
     override fun Content() {
         val navigator = LocalNavigator.currentOrThrow
-        val drawerState = rememberDrawerState(DrawerValue.Closed)
         val scope = rememberCoroutineScope()
         val screenModel = koinScreenModel<RandomPickerScreenModel>()
         val uiState by screenModel.state.collectAsState()
@@ -85,7 +86,7 @@ class RandomPickerScreen : Screen {
                 launch {
                     repeat(12) {
                         previewMovie = uiState.watchlist.random()
-                        delay(75)
+                        delay(75.milliseconds)
                     }
                     previewMovie = finalMovie
                 }
@@ -103,104 +104,93 @@ class RandomPickerScreen : Screen {
             }
         )
 
-        ModalNavigationDrawer(
-            drawerState = drawerState,
-            drawerContent = {
-                AppDrawer(
-                    navigator = navigator,
-                    currentScreen = this@RandomPickerScreen,
-                    closeDrawer = { scope.launch { drawerState.close() } }
-                )
-            }
-        ) {
-            Scaffold(
-                containerColor = MaterialTheme.colorScheme.background,
-                topBar = {
-                    CenterAlignedTopAppBar(
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+                Column {
+                    AppTopBar(
+                        showGlobalSearch = true,
                         title = {
                             Text(
                                 text = "Random Picker",
                                 fontWeight = FontWeight.SemiBold
                             )
                         },
-                        navigationIcon = {
-                            IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                                Icon(Icons.Default.Menu, contentDescription = "Menu")
-                            }
-                        }
+                        navigationIcon = { AppBackButton(navigator) },
                     )
+                    AppSectionTabs()
                 }
-            ) { padding ->
-                AdaptiveLayout(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding)
+            }
+        ) { padding ->
+            AdaptiveLayout(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
+                    if (uiState.isLoading) {
+                        CircularProgressIndicator()
+                        return@AdaptiveLayout
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .widthIn(max = 500.dp)
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(20.dp)
                     ) {
-                        if (uiState.isLoading) {
-                            CircularProgressIndicator()
-                            return@AdaptiveLayout
+                        Box(
+                            modifier = Modifier.graphicsLayer {
+                                rotationZ = rotation.value
+                                scaleX = scale.value
+                                scaleY = scale.value
+                            },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            RandomPickerCard(
+                                movie = previewMovie ?: uiState.pickedMovie
+                            )
                         }
 
-                        Column(
-                            modifier = Modifier
-                                .widthIn(max = 500.dp)
-                                .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(20.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier.graphicsLayer {
-                                    rotationZ = rotation.value
-                                    scaleX = scale.value
-                                    scaleY = scale.value
-                                },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                RandomPickerCard(
-                                    movie = previewMovie ?: uiState.pickedMovie
-                                )
-                            }
+                        Text(
+                            text = when {
+                                uiState.watchlist.isEmpty() -> "Your watchlist is empty."
+                                uiState.pickedMovie == null -> "Tap the button to get a random movie."
+                                else -> "Not feeling it? Pick again."
+                            },
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
 
+                        Button(
+                            onClick = { scope.launch { runPickAnimation() } },
+                            enabled = uiState.watchlist.isNotEmpty() && !isPicking,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(18.dp),
+                            contentPadding = PaddingValues(vertical = 16.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Casino,
+                                contentDescription = null
+                            )
+                            Spacer(Modifier.width(8.dp))
                             Text(
-                                text = when {
-                                    uiState.watchlist.isEmpty() -> "Your watchlist is empty."
-                                    uiState.pickedMovie == null -> "Tap the button to get a random movie."
-                                    else -> "Not feeling it? Pick again."
-                                },
-                                style = MaterialTheme.typography.bodyLarge,
+                                text = if (isPicking) "Picking..." else "Pick from Watchlist",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+
+                        if (uiState.watchlist.isNotEmpty()) {
+                            Text(
+                                text = "On Android, you can also shake the phone.",
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-
-                            Button(
-                                onClick = { scope.launch { runPickAnimation() } },
-                                enabled = uiState.watchlist.isNotEmpty() && !isPicking,
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(18.dp),
-                                contentPadding = PaddingValues(vertical = 16.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Casino,
-                                    contentDescription = null
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = if (isPicking) "Picking..." else "Pick from Watchlist",
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                            }
-
-                            if (uiState.watchlist.isNotEmpty()) {
-                                Text(
-                                    text = "On Android, you can also shake the phone.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
                         }
                     }
                 }

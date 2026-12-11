@@ -63,3 +63,18 @@ rating=:rating,review=:review,createdAt=:createdAt,isRewatch=:isRewatch,sourceTy
 
 acknowledge:
 DELETE FROM ViewingMutationDirty WHERE logStableId=:logStableId AND sequence=:sequence;
+
+unsentImportRating:
+SELECT count(*) FROM RatingOnlySyncRecord
+WHERE logStableId=:logStableId AND state='queued' AND payload IS NULL
+AND NOT EXISTS(SELECT 1 FROM ViewingSyncRecord v WHERE v.logStableId=:logStableId)
+AND NOT EXISTS(SELECT 1 FROM ViewingRemoteBaseline b WHERE b.logStableId=:logStableId)
+AND NOT EXISTS(SELECT 1 FROM ViewingMutationPending p WHERE p.logStableId=:logStableId)
+AND NOT EXISTS(SELECT 1 FROM ViewingIncomingReview r WHERE r.recordKey='log:'||:logStableId)
+AND NOT EXISTS(SELECT 1 FROM ViewingLogAlias a WHERE a.retiredId=:logStableId);
+
+discardUnsentImportWork {
+    DELETE FROM ViewingMutationDirty WHERE logStableId=:logStableId;
+    DELETE FROM ViewingSyncRecord WHERE logStableId=:logStableId AND state='queued' AND payload IS NULL;
+    DELETE FROM RatingOnlySyncRecord WHERE logStableId=:logStableId AND state='queued' AND payload IS NULL;
+}

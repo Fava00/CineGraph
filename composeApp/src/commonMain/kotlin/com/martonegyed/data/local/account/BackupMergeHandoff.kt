@@ -1,5 +1,6 @@
 package com.martonegyed.data.local.account
 
+import app.cash.sqldelight.db.SqlDriver
 import com.martonegyed.data.database.CineGraphDatabase
 import com.martonegyed.data.local.transfer.export.BackupMergeApply
 import com.martonegyed.data.local.transfer.export.BackupMergeProgress
@@ -19,30 +20,50 @@ import com.martonegyed.domain.model.MovieLogRules
 
 private class BackupCheckpointAmbiguity : IllegalStateException()
 
-internal class BackupMergeHandoff(private val database: CineGraphDatabase) {
-    fun apply(ownerId: String?, supportsMutations: Boolean, onProgress: (BackupMergeProgress) -> Unit = {}, checkActive: () -> Unit = {}) = database.transaction {
+internal class BackupMergeHandoff(private val database: CineGraphDatabase, private val driver: SqlDriver? = null) {
+    fun apply(
+        ownerId: String?,
+        supportsMutations: Boolean,
+        onProgress: (BackupMergeProgress) -> Unit = {},
+        checkActive: () -> Unit = {}
+    ) = database.transaction {
         BackupMergeApply(database).apply(underSyncHandoff = true, onProgress = onProgress, checkActive = checkActive)
         reconcile(ownerId, supportsMutations, checkActive)
     }
 
-    fun applyNextMovieBatch(limit: Int, ownerId: String?, supportsMutations: Boolean, checkActive: () -> Unit = {}): BackupMovieBatchResult {
+    fun applyNextMovieBatch(
+        limit: Int,
+        ownerId: String?,
+        supportsMutations: Boolean,
+        checkActive: () -> Unit = {}
+    ): BackupMovieBatchResult {
         var size = limit
         while (true) {
             checkActive()
             try {
                 return database.transactionWithResult {
                     val previous = deferredKeys()
-                    val result = BackupMergeApply(database).applyNextMovieBatch(size, underSyncHandoff = true, checkActive = checkActive)
+                    val result = BackupMergeApply(database).applyNextMovieBatch(
+                        size,
+                        underSyncHandoff = true,
+                        checkActive = checkActive
+                    )
                     reconcile(ownerId, supportsMutations, checkActive, previous, checkpoint = true)
                     result
                 }
             } catch (e: BackupCheckpointAmbiguity) {
-                if (size > 1) { size = maxOf(1, size / 2); continue }
+                if (size > 1) {
+                    size = maxOf(1, size / 2); continue
+                }
                 return database.transactionWithResult {
                     checkActive()
                     val q = database.backupMergeQueries
                     val row = checkNotNull(q.readyMovieBatch(1).executeAsOneOrNull())
-                    q.putReview("movies", row.recordKey, "This film cannot be synchronized safely yet. Review its account sync state before restoring it.")
+                    q.putReview(
+                        "movies",
+                        row.recordKey,
+                        "This film cannot be synchronized safely yet. Review its account sync state before restoring it."
+                    )
                     q.decideReview(BACKUP_SYNC_REVIEW, "movies", row.recordKey)
                     checkActive()
                     BackupMovieBatchResult(1, 0, 1, q.countReadyMovies().executeAsOne())
@@ -51,24 +72,39 @@ internal class BackupMergeHandoff(private val database: CineGraphDatabase) {
         }
     }
 
-    fun applyNextLogBatch(limit: Int, ownerId: String?, supportsMutations: Boolean, checkActive: () -> Unit = {}): BackupLogBatchResult {
+    fun applyNextLogBatch(
+        limit: Int,
+        ownerId: String?,
+        supportsMutations: Boolean,
+        checkActive: () -> Unit = {}
+    ): BackupLogBatchResult {
         var size = limit
         while (true) {
             checkActive()
             try {
                 return database.transactionWithResult {
                     val previous = deferredKeys()
-                    val result = BackupMergeApply(database).applyNextLogBatch(size, underSyncHandoff = true, checkActive = checkActive)
+                    val result = BackupMergeApply(database).applyNextLogBatch(
+                        size,
+                        underSyncHandoff = true,
+                        checkActive = checkActive
+                    )
                     reconcile(ownerId, supportsMutations, checkActive, previous, checkpoint = true)
                     result
                 }
             } catch (e: BackupCheckpointAmbiguity) {
-                if (size > 1) { size = maxOf(1, size / 2); continue }
+                if (size > 1) {
+                    size = maxOf(1, size / 2); continue
+                }
                 return database.transactionWithResult {
                     checkActive()
                     val q = database.backupMergeQueries
                     val row = checkNotNull(q.readyLogBatch(1).executeAsOneOrNull())
-                    q.putReview("logs", row.recordKey, "This viewing cannot be synchronized safely yet. Review its account sync state before restoring it.")
+                    q.putReview(
+                        "logs",
+                        row.recordKey,
+                        "This viewing cannot be synchronized safely yet. Review its account sync state before restoring it."
+                    )
                     q.decideReview(BACKUP_SYNC_REVIEW, "logs", row.recordKey)
                     checkActive()
                     BackupLogBatchResult(1, 0, 1, q.countReadyLogs().executeAsOne())
@@ -80,41 +116,64 @@ internal class BackupMergeHandoff(private val database: CineGraphDatabase) {
     fun applyNextCreditBatch(limit: Int, ownerId: String?, supportsMutations: Boolean, checkActive: () -> Unit = {}) =
         database.transactionWithResult {
             val previous = deferredKeys()
-            val result = BackupMergeApply(database).applyNextCreditBatch(limit, underSyncHandoff = true, checkActive = checkActive)
+            val result = BackupMergeApply(database, driver).applyNextCreditBatch(
+                limit,
+                underSyncHandoff = true,
+                checkActive = checkActive
+            )
             reconcile(ownerId, supportsMutations, checkActive, previous)
             result
         }
 
-    fun applyNextAuxiliaryBatch(kind: String, limit: Int, ownerId: String?, supportsMutations: Boolean, checkActive: () -> Unit = {}) =
+    fun applyNextAuxiliaryBatch(
+        kind: String,
+        limit: Int,
+        ownerId: String?,
+        supportsMutations: Boolean,
+        checkActive: () -> Unit = {}
+    ) =
         database.transactionWithResult {
             val previous = deferredKeys()
-            val result = BackupMergeApply(database).applyNextAuxiliaryBatch(kind, limit, underSyncHandoff = true, checkActive = checkActive)
+            val result = BackupMergeApply(database).applyNextAuxiliaryBatch(
+                kind,
+                limit,
+                underSyncHandoff = true,
+                checkActive = checkActive
+            )
             reconcile(ownerId, supportsMutations, checkActive, previous)
             result
         }
 
-    fun chooseLog(item: BackupLogReviewItem, choice: BackupLogChoice, candidateId: String?, ownerId: String?,
-                  supportsMutations: Boolean, checkActive: () -> Unit = {}) = database.transaction {
+    fun chooseLog(
+        item: BackupLogReviewItem, choice: BackupLogChoice, candidateId: String?, ownerId: String?,
+        supportsMutations: Boolean, checkActive: () -> Unit = {}
+    ) = database.transaction {
         val previous = deferredKeys()
         BackupLogReviews(database).choose(item, choice, candidateId, underSyncHandoff = true)
         reconcile(ownerId, supportsMutations, checkActive, previous, allowUnready = true)
     }
 
-    fun retrySyncReview(kind: String, key: String, ownerId: String?, supportsMutations: Boolean,
-                        checkActive: () -> Unit = {}): Boolean {
+    fun retrySyncReview(
+        kind: String, key: String, ownerId: String?, supportsMutations: Boolean,
+        checkActive: () -> Unit = {}
+    ): Boolean {
         require(kind == "movies" || kind == "logs")
         try {
             return database.transactionWithResult {
                 checkActive()
                 val q = database.backupMergeQueries
-                val entry = requireNotNull(q.reviews().executeAsList().singleOrNull { it.kind == kind && it.recordKey == key })
+                val entry =
+                    requireNotNull(q.reviews().executeAsList().singleOrNull { it.kind == kind && it.recordKey == key })
                 check(isBackupSyncReview(entry.decision, entry.reason)) { "This entry needs a different review." }
                 val previous = deferredKeys()
                 q.removeReview(kind, key)
                 val viewing = database.viewingSyncQueries.control().executeAsOne().enabled == 1L
                 val watchlist = database.watchlistSyncQueries.tracking().executeAsOne().enabled == 1L
                 val applied = WatchlistOutbox(database).applyingRemote {
-                    if (kind == "movies") BackupMovieMerge(database, watchlist, viewing, protectDeferred = true).apply(key, entry.payload)
+                    if (kind == "movies") BackupMovieMerge(database, watchlist, viewing, protectDeferred = true).apply(
+                        key,
+                        entry.payload
+                    )
                     else BackupLogMerge(database, viewing, protectDeferred = true).apply(key, entry.payload)
                 }
                 if (!applied && q.hasReview(kind, key).executeAsOne() == 0L) {
@@ -147,8 +206,10 @@ internal class BackupMergeHandoff(private val database: CineGraphDatabase) {
         checkActive()
     }
 
-    fun chooseMovie(item: BackupMovieReviewItem, candidateId: String?, ownerId: String?, supportsMutations: Boolean,
-                    checkActive: () -> Unit = {}) = database.transaction {
+    fun chooseMovie(
+        item: BackupMovieReviewItem, candidateId: String?, ownerId: String?, supportsMutations: Boolean,
+        checkActive: () -> Unit = {}
+    ) = database.transaction {
         val previous = deferredKeys()
         val reviews = BackupMovieReviews(database)
         if (candidateId == null) reviews.keepSeparate(item, underSyncHandoff = true, clearDependentReviews = false)
@@ -157,7 +218,8 @@ internal class BackupMergeHandoff(private val database: CineGraphDatabase) {
         reconcile(ownerId, supportsMutations, checkActive, previous, allowUnready = true)
     }
 
-    private fun deferredKeys() = database.backupMergeQueries.deferredChanges().executeAsList().map { it.kind to it.stableId }.toSet()
+    private fun deferredKeys() =
+        database.backupMergeQueries.deferredChanges().executeAsList().map { it.kind to it.stableId }.toSet()
 
     private fun canDeferUntilBaseline(change: Pair<String, String>): Boolean {
         val (kind, id) = change
@@ -165,16 +227,19 @@ internal class BackupMergeHandoff(private val database: CineGraphDatabase) {
         val review = database.viewingResolutionQueries
         val key = if (kind == "watched") "movie:$id" else "log:$id"
         if (viewing.removed(key).executeAsOne() != 0L || review.heldOne(key).executeAsOneOrNull() != null ||
-            viewing.record(key).executeAsOneOrNull()?.state == "blocked") return false
+            viewing.record(key).executeAsOneOrNull()?.state == "blocked"
+        ) return false
         if (kind == "watched") {
             val record = viewing.record(key).executeAsOneOrNull()
             return database.accountSetupQueries.movieForBackupMerge(id).executeAsOneOrNull() != null &&
-                (record == null || record.movieStableId == id && record.logStableId == null)
+                    (record == null || record.movieStableId == id && record.logStableId == null)
         }
-        if (kind != "log" || review.isRetired(id).executeAsOne() != 0L || review.queued(key).executeAsOneOrNull() != null ||
+        if (kind != "log" || review.isRetired(id).executeAsOne() != 0L || review.queued(key)
+                .executeAsOneOrNull() != null ||
             database.viewingMutationQueries.dirtyOne(id).executeAsOneOrNull()?.deleted == 1L ||
             database.viewingMutationPendingQueries.pending(id).executeAsOneOrNull()?.issue != null ||
-            database.ratingOnlySyncQueries.record(id).executeAsOneOrNull()?.state == "blocked") return false
+            database.ratingOnlySyncQueries.record(id).executeAsOneOrNull()?.state == "blocked"
+        ) return false
         val log = viewing.log(id).executeAsOneOrNull() ?: return false
         val movie = database.accountSetupQueries.backupMovieStableId(log.movieId).executeAsOneOrNull() ?: return false
         if (viewing.removed("movie:$movie").executeAsOne() != 0L) return false
@@ -187,21 +252,30 @@ internal class BackupMergeHandoff(private val database: CineGraphDatabase) {
         val ratingOnly = log.watchedDate == null && log.sourceType.uppercase() in setOf("RATINGS", "MANUAL_RATING")
         if (ratingOnly && log.isRewatch != 0L) return false
         val queuedViewing = viewing.record(key).executeAsOneOrNull()?.takeIf { it.state == "queued" }
-        val queuedRating = database.ratingOnlySyncQueries.record(id).executeAsOneOrNull()?.takeIf { it.state == "queued" }
+        val queuedRating =
+            database.ratingOnlySyncQueries.record(id).executeAsOneOrNull()?.takeIf { it.state == "queued" }
         return (queuedViewing == null || queuedViewing.movieStableId == movie) &&
-            (queuedRating == null || queuedRating.movieStableId == movie) &&
-            (queuedViewing == null || !ratingOnly) && (queuedRating == null || ratingOnly)
+                (queuedRating == null || queuedRating.movieStableId == movie) &&
+                (queuedViewing == null || !ratingOnly) && (queuedRating == null || ratingOnly)
     }
 
-    private fun reconcile(ownerId: String?, supportsMutations: Boolean, checkActive: () -> Unit, allowed: Set<Pair<String, String>> = emptySet(), checkpoint: Boolean = false, allowUnready: Boolean = checkpoint) {
+    private fun reconcile(
+        ownerId: String?,
+        supportsMutations: Boolean,
+        checkActive: () -> Unit,
+        allowed: Set<Pair<String, String>> = emptySet(),
+        checkpoint: Boolean = false,
+        allowUnready: Boolean = checkpoint
+    ) {
         run {
             BackupWatchlistReconciliation(database).reconcile(allowed)
             if (ownerId != null) BackupViewingReconciliation(database).reconcile(ownerId, supportsMutations, allowed)
             val unresolved = deferredKeys() - allowed
             if (unresolved.isNotEmpty()) {
                 val viewingNotReady = unresolved.any { it.first == "watched" || it.first == "log" } &&
-                    database.viewingSyncQueries.control().executeAsOne().enabled == 1L &&
-                    (!supportsMutations || database.viewingBaselineBootstrapQueries.state().executeAsOne().complete != 1L)
+                        database.viewingSyncQueries.control().executeAsOne().enabled == 1L &&
+                        (!supportsMutations || database.viewingBaselineBootstrapQueries.state()
+                            .executeAsOne().complete != 1L)
                 if (allowUnready && viewingNotReady && unresolved.all(::canDeferUntilBaseline)) {
                     unresolved.forEach { (kind, id) ->
                         database.backupMergeQueries.deferChange("pending_$kind", id)

@@ -2,6 +2,7 @@ package com.martonegyed.data.local.transfer.export
 
 import com.martonegyed.data.database.CineGraphDatabase
 import com.martonegyed.data.local.account.WatchlistOutbox
+import app.cash.sqldelight.db.SqlDriver
 import kotlinx.serialization.json.Json
 
 internal data class BackupMergeProgress(val moviesRemaining: Long, val logsRemaining: Long)
@@ -10,7 +11,7 @@ internal data class BackupLogBatchResult(val examined: Int, val applied: Int, va
 internal data class BackupCreditBatchResult(val applied: Int, val hasMore: Boolean)
 internal data class BackupAuxiliaryBatchResult(val examined: Int, val applied: Int, val held: Int, val hasMore: Boolean)
 
-internal class BackupMergeApply(private val database: CineGraphDatabase) {
+internal class BackupMergeApply(private val database: CineGraphDatabase, private val driver: SqlDriver? = null) {
     private val json = Json { explicitNulls = false }
 
     fun apply(underSyncHandoff: Boolean = false, onProgress: (BackupMergeProgress) -> Unit = {}, checkActive: () -> Unit = {}) = database.transaction {
@@ -63,6 +64,9 @@ internal class BackupMergeApply(private val database: CineGraphDatabase) {
             }
             pending("logs") { key, payload ->
                 logMerger.apply(key, payload)
+            }
+            for (kind in backupCsvReviewKinds) {
+                while (applyNextAuxiliaryBatch(kind, 50, underSyncHandoff, checkActive).examined > 0) Unit
             }
             val creditMovies = mutableMapOf<String, Pair<Long, Boolean>?>()
             pending("people", afterBatch = { after, last -> q.markAppliedPeopleRange(after, last) }) { _, payload ->
@@ -173,7 +177,7 @@ internal class BackupMergeApply(private val database: CineGraphDatabase) {
 
     fun applyNextCreditBatch(limit: Int, underSyncHandoff: Boolean = false, checkActive: () -> Unit = {}): BackupCreditBatchResult =
         database.transactionWithResult {
-            require(limit in 1..500)
+            require(limit in 1..1000)
             val q = database.backupMergeQueries
             check(q.session().executeAsOneOrNull()?.state == "prepared") { "Prepare the backup before applying it." }
             val watchlistEnabled = database.watchlistSyncQueries.tracking().executeAsOne().enabled == 1L
@@ -184,13 +188,18 @@ internal class BackupMergeApply(private val database: CineGraphDatabase) {
             checkActive()
             val rows = q.readyCreditBatch(limit.toLong()).executeAsList()
             WatchlistOutbox(database).applyingRemote {
+                val batch = driver?.let { BackupCreditInsertBatch(it, checkActive) }
                 rows.forEach { row ->
                     checkActive()
                     if (row.added == 1L) {
                         val person = json.decodeFromString<MoviePersonBackupRow>(row.payload)
-                        database.movieEntityQueries.insertMoviePerson(row.movieId, person.name, person.job, person.character, person.profilePath)
+                        if (batch == null) database.movieEntityQueries.insertMoviePerson(row.movieId, person.name, person.job, person.character, person.profilePath)
+                        else batch.add(row.movieId, person)
                     }
                 }
+                checkActive()
+                batch?.flush()
+                if (batch?.wroteRecords == true) database.movieEntityQueries.notifyRestoredMoviePersons()
                 checkActive()
                 if (rows.isNotEmpty()) q.markAppliedPeopleRange(rows.first().rowId - 1, rows.last().rowId)
                 checkActive()
@@ -200,7 +209,7 @@ internal class BackupMergeApply(private val database: CineGraphDatabase) {
 
     fun applyNextAuxiliaryBatch(kind: String, limit: Int, underSyncHandoff: Boolean = false, checkActive: () -> Unit = {}): BackupAuxiliaryBatchResult =
         database.transactionWithResult {
-            require(kind in setOf("customLists", "listEntries", "ignoredMovies") && limit in 1..500)
+            require(kind in backupAuxiliaryKinds && limit in 1..500)
             val q = database.backupMergeQueries
             val setup = database.accountSetupQueries
             val movies = database.movieEntityQueries
@@ -212,6 +221,7 @@ internal class BackupMergeApply(private val database: CineGraphDatabase) {
             checkActive()
             val rows = q.readyAuxiliaryBatch(kind, limit.toLong()).executeAsList()
             val restore = BackupExportService(database)
+            val csv = BackupCsvReviews(database)
             var nextList = setup.nextListId().executeAsOne()
             var applied = 0
             WatchlistOutbox(database).applyingRemote {
@@ -256,6 +266,8 @@ internal class BackupMergeApply(private val database: CineGraphDatabase) {
                                     ignored.posterPath, ignored.overview, ignored.runtimeMinutes, ignored.tmdbVoteAverage, ignored.createdAt)
                             }
                         }
+                        "csvFilmReviews" -> csv.stageFilm(row.payload)
+                        "csvRatingReviews" -> csv.applyStagedRating(row.recordKey, row.payload)
                     }
                     if (accepted) { q.markApplied(kind, row.recordKey); applied++ }
                 }
@@ -265,3 +277,5 @@ internal class BackupMergeApply(private val database: CineGraphDatabase) {
                 q.readyAuxiliaryBatch(kind, 1).executeAsOneOrNull() != null)
         }
 }
+
+internal val backupAuxiliaryKinds = backupCsvReviewKinds + setOf("customLists", "listEntries", "ignoredMovies")

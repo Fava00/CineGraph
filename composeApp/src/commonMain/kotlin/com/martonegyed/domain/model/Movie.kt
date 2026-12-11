@@ -1,10 +1,6 @@
 package com.martonegyed.domain.model
 
-import com.martonegyed.domain.model.DiscoveryCandidate
-import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.decodeFromString
-import kotlinx.serialization.json.Json
 
 @Serializable
 data class Movie(

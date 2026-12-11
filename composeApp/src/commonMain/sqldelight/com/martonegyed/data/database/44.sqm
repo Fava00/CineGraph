@@ -1,0 +1,126 @@
+CREATE TABLE IF NOT EXISTS GuestMergeRevision (
+    id INTEGER NOT NULL PRIMARY KEY CHECK(id = 1),
+    revision INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO GuestMergeRevision(id) VALUES (1);
+
+CREATE TABLE IF NOT EXISTS GuestMergeDecision (
+    entryKey TEXT NOT NULL PRIMARY KEY,
+    useGuest INTEGER NOT NULL,
+    context TEXT NOT NULL,
+    targetStableId TEXT,
+    guestRevision INTEGER NOT NULL,
+    accountRevision INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS GuestMergeFilmMapping (
+    guestStableId TEXT NOT NULL PRIMARY KEY,
+    targetStableId TEXT NOT NULL,
+    guestIdentity TEXT NOT NULL,
+    targetIdentity TEXT NOT NULL
+);
+
+CREATE TRIGGER IF NOT EXISTS guest_review_MovieEntity_insert AFTER INSERT ON MovieEntity
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER IF NOT EXISTS guest_review_MovieEntity_update AFTER UPDATE ON MovieEntity
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER IF NOT EXISTS guest_review_MovieEntity_delete AFTER DELETE ON MovieEntity
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER IF NOT EXISTS guest_review_LibraryMovieEntity_insert AFTER INSERT ON LibraryMovieEntity
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER IF NOT EXISTS guest_review_LibraryMovieEntity_update AFTER UPDATE ON LibraryMovieEntity
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER IF NOT EXISTS guest_review_LibraryMovieEntity_delete AFTER DELETE ON LibraryMovieEntity
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER IF NOT EXISTS guest_review_MovieLogEntity_insert AFTER INSERT ON MovieLogEntity
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER IF NOT EXISTS guest_review_MovieLogEntity_update AFTER UPDATE ON MovieLogEntity
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER IF NOT EXISTS guest_review_MovieLogEntity_delete AFTER DELETE ON MovieLogEntity
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER IF NOT EXISTS guest_review_CustomList_insert AFTER INSERT ON CustomList
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER IF NOT EXISTS guest_review_CustomList_update AFTER UPDATE ON CustomList
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER IF NOT EXISTS guest_review_CustomList_delete AFTER DELETE ON CustomList
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER IF NOT EXISTS guest_review_ListEntry_insert AFTER INSERT ON ListEntry
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER IF NOT EXISTS guest_review_ListEntry_update AFTER UPDATE ON ListEntry
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER IF NOT EXISTS guest_review_ListEntry_delete AFTER DELETE ON ListEntry
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER IF NOT EXISTS guest_review_DiscoveryIgnoredEntity_insert AFTER INSERT ON DiscoveryIgnoredEntity
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER IF NOT EXISTS guest_review_DiscoveryIgnoredEntity_update AFTER UPDATE ON DiscoveryIgnoredEntity
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER IF NOT EXISTS guest_review_DiscoveryIgnoredEntity_delete AFTER DELETE ON DiscoveryIgnoredEntity
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER IF NOT EXISTS guest_review_GuestMergeBaseline_insert AFTER INSERT ON GuestMergeBaseline
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER IF NOT EXISTS guest_review_GuestMergeBaseline_update AFTER UPDATE ON GuestMergeBaseline
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;
+
+CREATE TRIGGER IF NOT EXISTS guest_review_GuestMergeBaseline_delete AFTER DELETE ON GuestMergeBaseline
+BEGIN
+    UPDATE GuestMergeRevision SET revision = revision + 1 WHERE id = 1;
+END;

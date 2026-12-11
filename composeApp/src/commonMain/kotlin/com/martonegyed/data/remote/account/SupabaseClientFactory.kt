@@ -14,6 +14,8 @@ import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.logging.LogLevel
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.defaultRequest
+import io.ktor.client.request.header
 import kotlin.time.Duration.Companion.seconds
 
 @OptIn(SupabaseInternal::class)
@@ -29,6 +31,7 @@ internal fun createAccountClient(
     defaultLogLevel = LogLevel.NONE
     requestTimeout = 35.seconds
     httpConfig {
+        defaultRequest { header("X-CineGraph-Film-Recovery", "1") }
         install(HttpTimeout) {
             connectTimeoutMillis = 10_000
             socketTimeoutMillis = 25_000

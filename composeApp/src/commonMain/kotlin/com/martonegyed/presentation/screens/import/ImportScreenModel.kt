@@ -403,7 +403,7 @@ class ImportScreenModel(
     val newMoviesCount = _newMoviesCount.asStateFlow()
 
     private val stagedPayloads = mutableMapOf<String, SourcePayload>()
-    private val stagedMovies = mutableMapOf<String, StagedMovie>()
+    private val stagedMovies = mutableMapOf<MovieImportKey, StagedMovie>()
     private var stagingRevision = 0L
     private val _stagedCount = MutableStateFlow(0)
     val stagedCount = _stagedCount.asStateFlow()
@@ -609,7 +609,7 @@ class ImportScreenModel(
             val uri = movie.letterboxdUri?.let {
                 if (it.contains("/film/")) "https://letterboxd.com/film/${it.substringAfter("/film/").substringBefore("/")}/" else it
             }
-            val key = "${movie.name.lowercase()}_${movie.year}"
+            val key = MovieImportKey(movie.name.lowercase(), movie.year, uri, movie.imdbId)
             val existing = stagedMovies[key]
             stagedMovies[key] = existing?.copy(
                 isWatched = existing.isWatched || movie.isWatched,

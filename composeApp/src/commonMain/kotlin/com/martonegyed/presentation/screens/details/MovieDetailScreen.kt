@@ -17,6 +17,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,6 +47,9 @@ import com.martonegyed.domain.model.MovieLog
 import com.martonegyed.domain.model.MovieLogEntryMode
 import com.martonegyed.presentation.components.details.MovieLogEntryDialog
 import com.martonegyed.presentation.components.details.MovieReviewsSection
+import com.martonegyed.presentation.components.details.MovieFriendActivitySection
+import com.martonegyed.presentation.components.details.rememberMovieFriendActivity
+import com.martonegyed.domain.repository.FriendMovieActivity
 import com.martonegyed.presentation.components.details.MovieLogsSection
 import com.martonegyed.presentation.components.details.MovieHistoryDeleteDialog
 import com.martonegyed.domain.model.Person
@@ -62,7 +66,7 @@ import com.martonegyed.presentation.components.common.HorizontalRow
 import com.martonegyed.presentation.components.details.MetaTag
 import com.martonegyed.presentation.components.details.SectionTitle
 
-class MovieDetailScreen(val movie: Movie) : Screen {
+class MovieDetailScreen(val movie: Movie, private val openViewingLog: Boolean = false) : Screen {
     override val key: String = uniqueScreenKey
 
     @OptIn(ExperimentalMaterial3Api::class)
@@ -103,11 +107,14 @@ class MovieDetailScreen(val movie: Movie) : Screen {
             onDispose { screenModel.stopPersonalStateObservation() }
         }
 
+        var viewingLogPending by rememberSaveable { mutableStateOf(openViewingLog) }
         LaunchedEffect(key) {
-            screenModel.init(movie)
+            screenModel.init(movie, openViewingLog = viewingLogPending)
+            viewingLogPending = false
         }
 
         val m = movieState ?: movie
+        val friendActivity = rememberMovieFriendActivity(m.tmdbId, navigator.lastItem === this@MovieDetailScreen)
         val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
         val isCollapsed = scrollBehavior.state.collapsedFraction > 0.8f
 
@@ -156,6 +163,15 @@ class MovieDetailScreen(val movie: Movie) : Screen {
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
             topBar = {
                 LargeTopAppBar(
+                    modifier = if (m.backdropPath != null || m.posterPath != null) {
+                        Modifier.background(
+                            Brush.verticalGradient(
+                                0f to Color.Black.copy(alpha = 0.82f),
+                                0.55f to Color.Black.copy(alpha = 0.76f),
+                                1f to Color.Transparent
+                            )
+                        )
+                    } else Modifier,
                     title = {
                         AnimatedVisibility(
                             visible = isCollapsed,
@@ -220,7 +236,7 @@ class MovieDetailScreen(val movie: Movie) : Screen {
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = Color.Transparent,
-                        scrolledContainerColor = colors.background.copy(alpha = 0.92f)
+                        scrolledContainerColor = colors.background
                     ),
                     scrollBehavior = scrollBehavior
                 )
@@ -239,6 +255,7 @@ class MovieDetailScreen(val movie: Movie) : Screen {
                 MovieDetailContent(
                     movie = m,
                     logs = logs,
+                    friendActivity = friendActivity,
                     isEnriching = isEnriching,
                     scaffoldTokens = adaptive.tokens.scaffold,
                     detailTokens = adaptive.tokens.movieDetail,
@@ -274,6 +291,7 @@ class MovieDetailScreen(val movie: Movie) : Screen {
     private fun MovieDetailContent(
         movie: Movie,
         logs: List<MovieLog>,
+        friendActivity: List<FriendMovieActivity>,
         isEnriching: Boolean,
         scaffoldTokens: AdaptiveScaffoldTokens,
         detailTokens: MovieDetailTokens,
@@ -298,6 +316,7 @@ class MovieDetailScreen(val movie: Movie) : Screen {
                 MovieDetailExpandedContent(
                     movie = movie,
                     logs = logs,
+                    friendActivity = friendActivity,
                     isEnriching = isEnriching,
                     scaffoldTokens = scaffoldTokens,
                     detailTokens = detailTokens,
@@ -312,6 +331,7 @@ class MovieDetailScreen(val movie: Movie) : Screen {
                 MovieDetailCompactContent(
                     movie = movie,
                     logs = logs,
+                    friendActivity = friendActivity,
                     isEnriching = isEnriching,
                     scaffoldTokens = scaffoldTokens,
                     detailTokens = detailTokens,
@@ -330,6 +350,7 @@ class MovieDetailScreen(val movie: Movie) : Screen {
     private fun MovieDetailCompactContent(
         movie: Movie,
         logs: List<MovieLog>,
+        friendActivity: List<FriendMovieActivity>,
         isEnriching: Boolean,
         scaffoldTokens: AdaptiveScaffoldTokens,
         detailTokens: MovieDetailTokens,
@@ -351,6 +372,7 @@ class MovieDetailScreen(val movie: Movie) : Screen {
             item { MovieOverviewSection(movie, detailTokens) }
 
             item { MovieReviewsSection(logs, detailTokens, isHistoryBusy, onEditLog) }
+            if (friendActivity.isNotEmpty()) item(key = "friend-activity") { MovieFriendActivitySection(friendActivity) }
 
             if (!movie.actors.isNullOrEmpty()) {
                 item { CastSection(movie.actors!!, detailTokens, navigator) }
@@ -390,6 +412,7 @@ class MovieDetailScreen(val movie: Movie) : Screen {
     private fun MovieDetailExpandedContent(
         movie: Movie,
         logs: List<MovieLog>,
+        friendActivity: List<FriendMovieActivity>,
         isEnriching: Boolean,
         scaffoldTokens: AdaptiveScaffoldTokens,
         detailTokens: MovieDetailTokens,
@@ -441,6 +464,7 @@ class MovieDetailScreen(val movie: Movie) : Screen {
                             )
                             MovieOverviewSection(movie, detailTokens)
                             MovieReviewsSection(logs, detailTokens, isHistoryBusy, onEditLog)
+                            MovieFriendActivitySection(friendActivity)
                             MovieLogsSection(logs, detailTokens, isHistoryBusy, onEditLog, onDeleteLog)
                         }
 

@@ -1,10 +1,13 @@
 package com.martonegyed.di
 
+import com.martonegyed.data.local.transfer.CsvRatingReviewStore
+
 import com.martonegyed.domain.repository.DiscoveryRepository
 import com.martonegyed.domain.repository.CrossoverRepository
 import com.martonegyed.data.repository.discovery.LocalDiscoveryRepository
 import com.martonegyed.data.repository.discovery.LocalCrossoverRepository
 import com.martonegyed.data.repository.library.SqlDelightMovieCollectionRepository
+import com.martonegyed.data.repository.library.LocalCustomLists
 import com.martonegyed.data.repository.catalog.SqlDelightMovieDetailsRepository
 import com.martonegyed.domain.repository.MovieCollectionRepository
 import com.martonegyed.domain.repository.MovieDetailsRepository
@@ -91,10 +94,12 @@ val appModule = module {
     single { StatisticsCache() }
     single { InsightsCache() }
     single<ImportRepository> { LocalImportRepository(get(), get(), get()) }
+    single { CsvRatingReviewStore(get()) }
     single<TmdbMatchReviewRepository> { LocalTmdbMatchReviewRepository(get(), get(), get(), parentJob = get<LibraryLifetime>().job) }
     single<MovieSearchRepository> { LocalMovieSearchRepository(get(), get(), get()) }
     single<ExportRepository> { LocalExportRepository(get(), get(), get(), get(), api = get()) }
     single<MovieCollectionRepository> { SqlDelightMovieCollectionRepository(get()) }
+    single { LocalCustomLists(get()) }
     single { SqlDelightMovieDetailsRepository(get(), get(), metadataWriter = get()) }
     single<MovieDetailsRepository> { get<SqlDelightMovieDetailsRepository>() }
     single<MovieLogRepository> { SqlDelightMovieLogRepository(get(), get()) }
@@ -114,9 +119,11 @@ val appModule = module {
     factory { MovieSearchScreenModel(get(), parentJob = get<LibraryLifetime>().job) }
     factory { MovieCollectionScreenModel(get(), parentJob = get<LibraryLifetime>().job) }
     factory { MovieDetailScreenModel(get(), get(), parentJob = get<LibraryLifetime>().job) }
-    factory { StatisticsScreenModel(get(), resultCache = get(), screenCache = get(), parentJob = get<LibraryLifetime>().job) }
+    factory { params -> StatisticsScreenModel(get(), resultCache = get(), screenCache = get(), parentJob = get<LibraryLifetime>().job,
+        initialPeriod = params.getOrNull()) }
     factory { FullStatisticsScreenModel(get(), parentJob = get<LibraryLifetime>().job) }
-    factory { InsightsScreenModel(get(), resultCache = get(), screenCache = get(), parentJob = get<LibraryLifetime>().job) }
+    factory { params -> InsightsScreenModel(get(), resultCache = get(), screenCache = get(), parentJob = get<LibraryLifetime>().job,
+        initialMode = params.getOrNull(), initialPeriod = params.getOrNull()) }
     factory { CalendarScreenModel(get(), parentJob = get<LibraryLifetime>().job) }
     factory { CollabSearchScreenModel(get(), parentJob = get<LibraryLifetime>().job) }
     factory { YearInReviewScreenModel(get(), resultCache = get(), parentJob = get<LibraryLifetime>().job) }

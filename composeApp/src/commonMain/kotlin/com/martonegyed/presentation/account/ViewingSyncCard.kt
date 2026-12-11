@@ -12,6 +12,7 @@ fun ViewingSyncCard(worker: ViewingSyncWorker, globallyPaused: Boolean = false) 
     val visibleBusy = rememberVisibleSyncActivity(state.busy, state.userInitiated || !state.enabled || state.pending > 0)
     var confirm by remember { mutableStateOf(false) }
     var showIssues by remember { mutableStateOf(false) }
+    var showFilmMerges by remember { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Viewing history", style = MaterialTheme.typography.titleMedium)
@@ -24,6 +25,7 @@ fun ViewingSyncCard(worker: ViewingSyncWorker, globallyPaused: Boolean = false) 
                 state.paused -> "Paused"
                 !state.enabled -> "Not enabled"
                 state.pending > 0 -> "${state.pending} changes pending"
+                state.localMergeReviews.isNotEmpty() -> "Film details need review"
                 state.blocked > 0 -> "Some entries need review"
                 else -> "Viewing history is up to date"
             })
@@ -35,12 +37,25 @@ fun ViewingSyncCard(worker: ViewingSyncWorker, globallyPaused: Boolean = false) 
                 TextButton(onClick = worker::retryFromUser, enabled = !visibleBusy && !state.paused && !globallyPaused) { Text("Sync now") }
             }
             if (state.blocked > 0) TextButton(onClick = { showIssues = !showIssues }) { Text("${state.blocked} entries held for review") }
+            if (state.localMergeReviews.isNotEmpty()) TextButton(onClick = { showFilmMerges = true }) { Text("Review film details (${state.localMergeReviews.size})") }
         }
     }
-    if (showIssues) ViewingReviewDialog(state, worker::resolve, worker::retryBaseline, worker::inspectBaseline, worker::addMissingViewing, worker::discardMissingBackupReview, worker::stopMissingDeletion, worker::restoreDeletedFilm, worker::linkReviewFilm, worker::applySharedWatched, worker::inspectOutgoingFilm, worker::chooseOutgoingFilm, worker::queueSelectedViewing) { showIssues = false }
+    if (showIssues) ViewingSyncReview(worker) { showIssues = false }
+    if (showFilmMerges) LocalFilmMergeReviewDialog(state.localMergeReviews, state.busy, state.supportsViewingPairChoice, worker::saveLocalFilmMergeReview) { showFilmMerges = false }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false },
         title = { Text("Copy your viewing history?") },
         text = { Text("Your watched films, viewing logs, ratings and reviews will sync with your private account, including later edits and deletions. Clear same-day matches are combined automatically; ambiguous entries stay pending for review.") },
         confirmButton = { TextButton(onClick = { confirm = false; worker.enable() }) { Text("Enable") } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } })
+}
+
+@Composable
+internal fun ViewingSyncReview(worker: ViewingSyncWorker, entryKey: String? = null, close: () -> Unit) {
+    val state by worker.state.collectAsState()
+    ViewingReviewDialog(state, worker::resolve, worker::retryBaseline, worker::inspectBaseline, worker::inspectViewingPair,
+        worker::saveViewingPair, worker::closeObsoleteViewingPair, worker::resolveSharedPair, worker::addMissingViewing,
+        worker::discardMissingBackupReview, worker::stopMissingDeletion, worker::restoreDeletedFilm, worker::linkReviewFilm,
+        worker::applySharedWatched, worker::inspectOutgoingFilm, worker::previewOutgoingMerge, worker::queueAccountFilmMerge,
+        worker::chooseOutgoingFilm, worker::queueSelectedViewing, worker::saveFilmIdentityChoice, worker::clearFilmIdentityChoice,
+        worker::queueFilmIdentityChoice, entryKey, close)
 }

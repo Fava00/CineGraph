@@ -78,3 +78,10 @@ ensureViewing:
 INSERT OR IGNORE INTO ViewingSyncRecord(recordKey,movieStableId,logStableId)
 SELECT 'log:'||g.stableId,m.stableId,g.stableId FROM MovieLogEntity g JOIN MovieEntity m ON m.id=g.movieId
 WHERE g.stableId=:stableId AND (g.watchedDate IS NOT NULL OR upper(g.sourceType) NOT IN ('RATINGS','MANUAL_RATING'));
+
+nextFrozenRating:
+SELECT * FROM RatingOnlySyncRecord WHERE state='queued' AND payload IS NOT NULL ORDER BY logStableId LIMIT 1;
+
+rebaseFrozenRating:
+UPDATE RatingOnlySyncRecord SET operationId=lower(hex(randomblob(16))),payload=NULL,issue=NULL
+WHERE logStableId=:logStableId AND operationId=:operationId AND state='queued';

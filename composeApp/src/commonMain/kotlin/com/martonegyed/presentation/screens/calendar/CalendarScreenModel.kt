@@ -10,6 +10,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 data class CalendarMovieItem(
@@ -21,7 +23,8 @@ data class CalendarMovieItem(
     val letterboxdUri: String?,
     val imdbId: String?,
     val rating: Double?,
-    val watchedDate: String?
+    val watchedDate: String?,
+    val isRewatch: Boolean = false
 ) {
     fun toMovie(): Movie = Movie(
         id = id,
@@ -32,7 +35,8 @@ data class CalendarMovieItem(
         letterboxdUri = letterboxdUri,
         imdbId = imdbId,
         rating = rating,
-        watchedDate = watchedDate
+        watchedDate = watchedDate,
+        isRewatch = isRewatch
     )
 }
 
@@ -72,6 +76,10 @@ class CalendarScreenModel(
 
     private val _state = MutableStateFlow(CinemaCalendarState())
     val state = _state.asStateFlow()
+
+    val viewingHistory = repository.observeViewingHistory().map { rows ->
+        rows.groupBy { it.movie.watchedDate }
+    }.flowOn(calculationDispatcher)
 
     private var dbJob: Job? = null
     private var allWatchedMovies: List<CalendarMovieItem> = emptyList()
@@ -255,7 +263,7 @@ class CalendarScreenModel(
         return DateParts(year, month, day)
     }
 
-    private fun formatLongDate(dateKey: String): String {
+    internal fun formatLongDate(dateKey: String): String {
         val parts = parseDate(dateKey) ?: return dateKey
         return "${monthName(parts.month)} ${parts.day}, ${parts.year}"
     }

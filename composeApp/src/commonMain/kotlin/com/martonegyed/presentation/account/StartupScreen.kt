@@ -10,12 +10,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.martonegyed.core.ui.CineGraphTheme
 import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
 fun StartupScreen() {
     var showProgress by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        delay(500)
+        delay(500.milliseconds)
         showProgress = true
     }
     CineGraphTheme {
@@ -25,8 +26,10 @@ fun StartupScreen() {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                Icon(Icons.Default.BarChart, contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(56.dp))
+                Icon(
+                    Icons.Default.BarChart, contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(56.dp)
+                )
                 Spacer(Modifier.height(16.dp))
                 Text("CineGraph", style = MaterialTheme.typography.headlineMedium)
                 Box(Modifier.padding(top = 24.dp).size(24.dp), contentAlignment = Alignment.Center) {

@@ -42,7 +42,7 @@ internal class BackupMergePreviewer(private val database: CineGraphDatabase) {
                     checkActive()
                     row(value)
                 }
-                require(version == 3) { "Backup preview supports CineGraph backup version 3." }
+                require(version in 3..BACKUP_VERSION) { "Backup preview supports CineGraph backup versions 3 and 4." }
             } finally {
                 input.close()
             }

@@ -1,9 +1,12 @@
+@file:OptIn(ExperimentalTime::class)
+
 package com.martonegyed.data.local.account
 
 import com.martonegyed.data.database.MovieLogEntity
 import com.martonegyed.data.remote.account.*
-import kotlinx.datetime.Instant
 import kotlinx.serialization.json.Json
+import kotlin.time.ExperimentalTime
+import kotlin.time.Instant
 
 class ViewingDeletedResolutionStore(private val store: ViewingSyncStore) {
     private val db get() = store.db

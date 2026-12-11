@@ -13,4 +13,11 @@ interface AnalyticsRepository {
     suspend fun invalidate() = clearCache()
     fun observeSnapshots(): Flow<AnalyticsSnapshot> = flow { emit(getSnapshot()) }
     fun observeCalendarViewings(): Flow<List<Movie>> = observeSnapshots().map { it.viewings }
+    fun observeViewingHistory(): Flow<List<ViewingHistoryEntry>> = observeSnapshots().map { snapshot ->
+        snapshot.viewings.sortedByDescending { it.watchedDate }.mapIndexed { index, movie ->
+            ViewingHistoryEntry(index.toLong(), movie)
+        }
+    }
 }
+
+data class ViewingHistoryEntry(val id: Long, val movie: Movie)

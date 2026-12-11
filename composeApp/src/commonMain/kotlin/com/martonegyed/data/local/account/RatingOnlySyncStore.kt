@@ -1,8 +1,11 @@
+@file:OptIn(ExperimentalTime::class)
+
 package com.martonegyed.data.local.account
 
 import com.martonegyed.data.remote.account.*
-import kotlinx.datetime.Instant
 import kotlinx.serialization.json.Json
+import kotlin.time.ExperimentalTime
+import kotlin.time.Instant
 
 class RatingOnlySyncStore(private val store: ViewingSyncStore) {
     private val db get() = store.db
@@ -16,6 +19,9 @@ class RatingOnlySyncStore(private val store: ViewingSyncStore) {
             q.finishSeed()
         }
     }
+
+    internal fun nextFrozenRating(): RatingOnlyAddition? =
+        q.nextFrozenRating().executeAsOneOrNull()?.let { json.decodeFromString(requireNotNull(it.payload)) }
 
     fun next(): RatingOnlyAddition? = db.transactionWithResult {
         while (true) {
@@ -49,7 +55,8 @@ class RatingOnlySyncStore(private val store: ViewingSyncStore) {
                 q.finish("blocked", "This rating needs review before it can sync.", row.logStableId)
                 continue
             }
-            val omitIdentifiers = db.hasApprovedIdentityConflict(remoteId, row.movieStableId)
+            val omitIdentifiers = db.hasApprovedIdentityConflict(remoteId, row.movieStableId) ||
+                store.filmMergeInbox.mayUploadToSurvivingFilm(remoteId, row.movieStableId)
             val request = RatingOnlyAddition(row.operationId, remoteId,
                 movie.name, movie.year.toInt(), if (omitIdentifiers) null else movie.tmdbId?.toLongOrNull()?.takeIf { it > 0 },
                 if (omitIdentifiers) null else movie.imdbId, if (omitIdentifiers) null else movie.letterboxdUri,
@@ -67,7 +74,14 @@ class RatingOnlySyncStore(private val store: ViewingSyncStore) {
         require(row.operationId == request.operationId && row.payload == json.encodeToString(request))
         require(reply.status in setOf("applied", "conflict", "identity_conflict"))
         if (reply.status != "applied") {
-            q.finish("blocked", "${request.title}: this rating needs review; local data is preserved.", id)
+            val retired = reply.movie
+            if (retired != null && reply.log == null && stableKey(request.movieId) == stableKey(retired.id) &&
+                AccountFilmMergeInbox(db, store.ownerId).isRetiredFilm(retired)) {
+                q.rebaseFrozenRating(id, request.operationId)
+                return@transaction
+            }
+            val issue = if (reply.status == "identity_conflict") "${request.title}: film identity needs review." else "${request.title}: this rating needs review; local data is preserved."
+            q.finish("blocked", issue, id)
             if (reply.movie != null && reply.log != null && reply.log.deletedAt == null) {
                 require(stableKey(reply.movie.ownerId) == stableKey(store.ownerId) && stableKey(reply.log.ownerId) == stableKey(store.ownerId) &&
                     stableKey(reply.log.movieId) == stableKey(reply.movie.id) && reply.log.version > 0)

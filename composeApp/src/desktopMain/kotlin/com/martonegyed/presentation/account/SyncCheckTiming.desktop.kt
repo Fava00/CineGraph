@@ -11,3 +11,7 @@ internal actual fun recordViewingSyncDiagnostic(diagnostic: ViewingSyncDiagnosti
 }
 
 internal actual fun viewingSyncDiagnosticsEnabled() = java.lang.Boolean.getBoolean("cinegraph.syncTiming")
+
+internal actual fun recordViewingUploadTiming(message: String) {
+    if (java.lang.Boolean.getBoolean("cinegraph.syncTiming")) System.err.println("CineGraphSync $message")
+}

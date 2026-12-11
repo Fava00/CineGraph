@@ -14,6 +14,7 @@ data class MovieListDisplayModel(
     val watchedDate: String? = null,
     val subtitle: String? = null,
     val isRewatch: Boolean? = null,
+    val watchlistDate: String? = null,
 )
 
 fun Movie.toListDisplayModel(): MovieListDisplayModel =
@@ -37,9 +38,6 @@ fun MovieCollectionRow.toListDisplayModel(
         posterPath = posterPath,
         userRating = userRating,
         TMDBRating = tmdbVoteAverage,
-        watchedDate = when (listType) {
-            MovieListType.WATCHED -> watchedDate
-            MovieListType.WATCHLIST -> watchlistDate ?: watchedDate
-        },
-
-        )
+        watchedDate = watchedDate,
+        watchlistDate = watchlistDate.takeIf { listType == MovieListType.WATCHLIST }
+    )

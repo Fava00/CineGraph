@@ -4,6 +4,7 @@ import com.martonegyed.data.remote.account.RemoteViewing
 import com.martonegyed.data.remote.account.ViewingChange
 import com.martonegyed.data.remote.account.ViewingPage
 import com.martonegyed.data.remote.account.stableKey
+import com.martonegyed.data.remote.account.validateAccountFilmMergeEvent
 import com.martonegyed.domain.model.MovieLogRules
 
 class ViewingBaselineBootstrap(private val store: ViewingSyncStore) {
@@ -40,6 +41,17 @@ class ViewingBaselineBootstrap(private val store: ViewingSyncStore) {
     }
 
     private fun observe(change: ViewingChange) {
+        change.filmMerge?.let { merge ->
+            validateAccountFilmMergeEvent(merge, store.ownerId)
+            require(change.movie == merge.targetAfter && change.log == null && change.mutation == null && change.resolution == null)
+            val remote = stableKey(merge.targetAfter.id)
+            val local = identities.localIdentity(remote).executeAsOneOrNull() ?: remote
+            val movie = identities.localMovie(local).executeAsOneOrNull()
+            if (movie != null && db.canReceiveIdentity(merge.targetAfter, local)) {
+                merge.viewingsAfter.forEach { record(it, remote, local, movie.id) }
+            }
+            return
+        }
         val movie = change.movie
         require(stableKey(movie.ownerId) == stableKey(store.ownerId))
         val remoteMovie = stableKey(movie.id)

@@ -1,14 +1,18 @@
 package com.martonegyed.presentation.account
 
 import android.util.Log
-import com.martonegyed.BuildConfig
+import com.martonegyed.core.util.isAppDebuggable
 
 internal actual fun recordSyncCheckTiming(timing: SyncCheckTiming) {
-    if (BuildConfig.DEBUG) Log.i("CineGraphSync", timing.logMessage())
+    if (isAppDebuggable) Log.i("CineGraphSync", timing.logMessage())
 }
 
 internal actual fun recordViewingSyncDiagnostic(diagnostic: ViewingSyncDiagnostic) {
-    if (BuildConfig.DEBUG) Log.i("CineGraphSync", diagnostic.logMessage())
+    if (isAppDebuggable) Log.i("CineGraphSync", diagnostic.logMessage())
 }
 
-internal actual fun viewingSyncDiagnosticsEnabled() = BuildConfig.DEBUG
+internal actual fun viewingSyncDiagnosticsEnabled() = isAppDebuggable
+
+internal actual fun recordViewingUploadTiming(message: String) {
+    if (isAppDebuggable) Log.i("CineGraphSync", message)
+}

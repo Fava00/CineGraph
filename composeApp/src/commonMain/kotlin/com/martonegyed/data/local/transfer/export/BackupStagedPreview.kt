@@ -55,8 +55,7 @@ internal class BackupStagedPreviewer(private val database: CineGraphDatabase) {
         records("logs") { key, payload ->
             val log = json.decodeFromString<MovieLogBackupRow>(payload)
             if (q.hasReview("logs", key).executeAsOne() == 0L) {
-                val movie = matches[log.movieId]
-                val match = when (movie) {
+                val match = when (val movie = matches[log.movieId]) {
                     BackupMatch.Add -> matcher.log(log, -1)
                     is BackupMatch.Merge -> movieIds[movie.stableId]?.let { id ->
                         if (BackupLogDecisions(database).wasHandled(log, id)) BackupMatch.Merge(requireNotNull(log.stableId))

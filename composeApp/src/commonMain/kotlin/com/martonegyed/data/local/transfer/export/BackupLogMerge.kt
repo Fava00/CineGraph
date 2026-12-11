@@ -9,17 +9,21 @@ internal class BackupLogMerge(private val database: CineGraphDatabase, private v
     private val setup = database.accountSetupQueries
     private val movies = database.movieEntityQueries
     private val restore = BackupExportService(database)
+    private val mapCsvLogs = q.countRecords("csvRatingReviews").executeAsOne() > 0L
     private var nextLog = setup.nextLogId().executeAsOne()
 
     fun apply(key: String, payload: String): Boolean {
         val log = json.decodeFromString<MovieLogBackupRow>(payload)
         val mapping = q.movieMap(log.movieId.toString()).executeAsOneOrNull() ?: return false
         val movie = setup.movieForBackupMerge(mapping.movieStableId).executeAsOneOrNull() ?: return false
-        if (BackupLogDecisions(database).wasHandled(log, movie.id)) {
+        val sourceId = requireNotNull(log.stableId)
+        val handled = BackupLogDecisions(database).handledLogId(log, movie.id)
+        if (handled != null) {
+            if (mapCsvLogs) database.backupCsvRatingLinkQueries.recordLogMatch(sourceId = sourceId, localId = handled)
             q.markApplied("logs", key)
             return true
         }
-        val identity = setup.logByIdentity(requireNotNull(log.stableId)).executeAsOneOrNull()
+        val identity = setup.logByIdentity(sourceId).executeAsOneOrNull()
         val localLogs = movies.getLogsForMovie(movie.id).executeAsList()
         val rows = localLogs.map {
             MovieLogBackupRow(it.id, it.movieId, it.watchedDate, it.loggedDate, it.rating,
@@ -28,20 +32,21 @@ internal class BackupLogMerge(private val database: CineGraphDatabase, private v
         if (identity != null && identity.movieId != movie.id) rows.add(MovieLogBackupRow(identity.id,
             identity.movieId, identity.watchedDate, identity.loggedDate, identity.rating, identity.review,
             identity.isRewatch, identity.sourceType, identity.stableId, identity.ratedDate, identity.createdAt))
-        when (val match = BackupMergeMatcher(emptyList(), rows).log(log, movie.id)) {
+        val destination = when (val match = BackupMergeMatcher(emptyList(), rows).log(log, movie.id)) {
             is BackupMatch.Review -> {
                 q.putReview("logs", key, "Viewing changed and needs review")
                 return false
             }
             BackupMatch.Add -> {
-                if (protectDeferred && (q.hasDeferred("log", requireNotNull(log.stableId)).executeAsOne() != 0L ||
-                        q.hasDeferred("pending_log", log.stableId).executeAsOne() != 0L)) {
+                if (protectDeferred && (q.hasDeferred("log", sourceId).executeAsOne() != 0L ||
+                        q.hasDeferred("pending_log", sourceId).executeAsOne() != 0L)) {
                     q.putReview("logs", key, "This log has an unresolved sync change")
                     q.decideReview(BACKUP_SYNC_REVIEW, "logs", key)
                     return false
                 }
                 restore.restoreLogRow(log.copy(id = nextLog++, movieId = movie.id), 3)
-                if (viewingEnabled) q.deferChange("log", requireNotNull(log.stableId))
+                if (viewingEnabled) q.deferChange("log", sourceId)
+                sourceId
             }
             is BackupMatch.Merge -> {
                 val current = localLogs.single { it.stableId == match.stableId }
@@ -63,8 +68,10 @@ internal class BackupLogMerge(private val database: CineGraphDatabase, private v
                     movies.restoreLogDates(rated, created, current.id)
                     if (viewingEnabled) q.deferChange("log", current.stableId)
                 }
+                current.stableId
             }
         }
+        if (mapCsvLogs) database.backupCsvRatingLinkQueries.recordLogMatch(sourceId = sourceId, localId = destination)
         q.markApplied("logs", key)
         return true
     }

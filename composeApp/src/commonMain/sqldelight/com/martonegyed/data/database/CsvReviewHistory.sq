@@ -1,0 +1,50 @@
+CREATE TABLE CsvReviewHistory (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    reviewKey TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    pendingId INTEGER,
+    handled INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(kind, reviewKey)
+);
+
+CREATE INDEX idx_csv_review_history_pending ON CsvReviewHistory(kind, pendingId) WHERE handled = 0;
+
+wasHandled:
+SELECT count(*) FROM CsvReviewHistory WHERE kind=? AND reviewKey=? AND handled=1;
+
+rememberDecision {
+INSERT OR IGNORE INTO CsvReviewHistory(kind, reviewKey, payload, handled) VALUES (:kind,:reviewKey, '', 1);
+UPDATE CsvReviewHistory SET handled=1, pendingId=NULL, payload='' WHERE kind=:kind AND reviewKey=:reviewKey;
+}
+
+trackRestoredRating {
+INSERT OR IGNORE INTO CsvReviewHistory(kind, reviewKey, payload, pendingId) VALUES ('rating',:reviewKey,:payload,:pendingId);
+UPDATE CsvReviewHistory SET pendingId=:pendingId, payload=:payload WHERE kind='rating' AND reviewKey=:reviewKey AND handled=0;
+}
+
+attachedRating:
+SELECT count(*) FROM CsvReviewHistory h JOIN CsvRatingConflict c ON c.id=h.pendingId
+WHERE h.kind='rating' AND h.reviewKey=? AND h.handled=0;
+
+attachedPayloads:
+SELECT payload FROM CsvReviewHistory WHERE kind='rating' AND pendingId=? AND handled=0;
+
+moveAttachedRating:
+UPDATE CsvReviewHistory SET pendingId=:newId WHERE kind='rating' AND pendingId=:oldId AND handled=0;
+
+completeAttachedRating:
+UPDATE CsvReviewHistory SET handled=1, pendingId=NULL, payload=''
+WHERE kind='rating' AND pendingId=? AND handled=0;
+
+detachedRatings:
+SELECT * FROM CsvReviewHistory h WHERE h.kind='rating' AND h.handled=0 AND
+(h.pendingId IS NULL OR NOT EXISTS (SELECT 1 FROM CsvRatingConflict c WHERE c.id=h.pendingId)) ORDER BY h.id;
+
+completeDetachedRating:
+UPDATE CsvReviewHistory SET handled=1, pendingId=NULL, payload=''
+WHERE id=? AND kind='rating' AND handled=0 AND
+(pendingId IS NULL OR NOT EXISTS (SELECT 1 FROM CsvRatingConflict c WHERE c.id=CsvReviewHistory.pendingId));
+
+clearPending:
+DELETE FROM CsvReviewHistory WHERE handled=0;

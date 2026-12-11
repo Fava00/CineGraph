@@ -5,7 +5,10 @@ import io.ktor.client.engine.HttpClientEngine
 
 class AccountServices(projectUrl: String, publishableKey: String, storeFactory: SecureStoreFactory, engine: HttpClientEngine? = null) {
     val isConfigured = projectUrl.isNotEmpty()
-    internal val storage by lazy { storeFactory.create(projectUrl.removePrefix("https://")) }
+    internal val storage by lazy {
+        val namespace = if (isConfigured) projectUrl.removePrefix("https://") else "local-only"
+        storeFactory.create(namespace)
+    }
     val sessions by lazy { SecureSessionManager(storage) }
     val codeVerifiers by lazy { SecureCodeVerifierCache(storage) }
     private val clientDelegate = lazy {

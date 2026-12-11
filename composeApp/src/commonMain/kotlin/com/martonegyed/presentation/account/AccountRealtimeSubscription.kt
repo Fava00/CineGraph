@@ -9,9 +9,9 @@ import io.github.jan.supabase.realtime.channel
 import io.github.jan.supabase.realtime.realtime
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.serialization.json.JsonObject
+import kotlin.time.Duration.Companion.milliseconds
 
 internal class AccountRealtimeSubscription(
     private val client: SupabaseClient,
@@ -28,37 +28,43 @@ internal class AccountRealtimeSubscription(
         scope.launch {
             combine(client.auth.sessionStatus, syncPause.state) { status, pause -> status to pause }
                 .collectLatest { (status, pause) ->
-                if (pause.blocked || !syncPause.allowed() || status !is SessionStatus.Authenticated || status.session.user?.id != ownerId) return@collectLatest
-                while (isActive) {
-                    if (!syncPause.allowed()) break
-                    val channel = client.channel("cinegraph:library:$ownerId") { isPrivate = true }
-                    try {
-                        coroutineScope {
-                            launch(start = CoroutineStart.UNDISPATCHED) {
-                                channel.broadcastFlow<JsonObject>("changed").collect {
-                                    if (client.auth.currentUserOrNull()?.id == ownerId) wake()
+                    if (pause.blocked || !syncPause.allowed() || status !is SessionStatus.Authenticated || status.session.user?.id != ownerId) return@collectLatest
+                    while (currentCoroutineContext().isActive) {
+                        if (!syncPause.allowed()) break
+                        val channel = client.channel("cinegraph:library:$ownerId") { isPrivate = true }
+                        try {
+                            coroutineScope {
+                                launch(start = CoroutineStart.UNDISPATCHED) {
+                                    channel.broadcastFlow<JsonObject>("changed").collect {
+                                        if (client.auth.currentUserOrNull()?.id == ownerId) wake()
+                                    }
+                                }
+                                launch(start = CoroutineStart.UNDISPATCHED) {
+                                    channel.status.collect {
+                                        if (it == RealtimeChannel.Status.SUBSCRIBED && client.auth.currentUserOrNull()?.id == ownerId) connected()
+                                    }
+                                }
+                                withTimeout(15_000.milliseconds) { channel.subscribe(blockUntilSubscribed = true) }
+                                awaitCancellation()
+                            }
+                        } catch (error: CancellationException) {
+                            if (!currentCoroutineContext().isActive) throw error
+                        } catch (_: Exception) {
+                        } finally {
+                            withContext(NonCancellable) {
+                                if (!syncPause.allowed()) client.realtime.disconnect()
+                                runCatching {
+                                    withTimeoutOrNull(3_000.milliseconds) {
+                                        client.realtime.removeChannel(
+                                            channel
+                                        )
+                                    }
                                 }
                             }
-                            launch(start = CoroutineStart.UNDISPATCHED) {
-                                channel.status.collect {
-                                    if (it == RealtimeChannel.Status.SUBSCRIBED && client.auth.currentUserOrNull()?.id == ownerId) connected()
-                                }
-                            }
-                            withTimeout(15_000) { channel.subscribe(blockUntilSubscribed = true) }
-                            awaitCancellation()
                         }
-                    } catch (error: CancellationException) {
-                        if (!currentCoroutineContext().isActive) throw error
-                    } catch (_: Exception) {
-                    } finally {
-                        withContext(NonCancellable) {
-                            if (!syncPause.allowed()) client.realtime.disconnect()
-                            runCatching { withTimeoutOrNull(3_000) { client.realtime.removeChannel(channel) } }
-                        }
+                        delay(30_000.milliseconds)
                     }
-                    delay(30_000)
                 }
-            }
         }
     }
 }

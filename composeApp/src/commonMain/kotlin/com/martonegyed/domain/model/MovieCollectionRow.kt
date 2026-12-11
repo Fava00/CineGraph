@@ -11,7 +11,16 @@ data class MovieCollectionRow(
     val tmdbVoteAverage: Double?,
     val userRating: Double?,
     val watchedDate: String?,
-    val watchlistDate: String?
+    val watchlistDate: String?,
+    val isWatched: Boolean = watchedDate != null,
+    val inWatchlist: Boolean = watchlistDate != null,
+    val runtimeMinutes: Int? = null,
+    val genres: List<String> = emptyList(),
+    val productionCountries: List<String> = emptyList(),
+    val originalLanguage: String? = null,
+    val listPosition: Int? = null,
+    val listAddedOn: String? = null,
+    val listNote: String? = null
 ) {
     fun toMovie(preferWatchlistDate: Boolean = false): Movie =
         Movie(

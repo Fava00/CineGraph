@@ -2,6 +2,7 @@ package com.martonegyed
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -17,24 +18,26 @@ import androidx.compose.runtime.remember
 import com.martonegyed.presentation.account.StartupScreen
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import com.martonegyed.data.local.account.SecureStoreFactory
 import com.martonegyed.data.remote.account.AccountServices
 import com.martonegyed.presentation.account.LibrarySessionController
 import com.martonegyed.presentation.account.LibrarySessionState
 import com.martonegyed.presentation.account.AccountPanel
+import com.martonegyed.presentation.account.AccountPage
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import cafe.adriel.voyager.navigator.Navigator
-import cafe.adriel.voyager.transitions.SlideTransition
 import com.martonegyed.core.ui.CineGraphTheme
 import org.koin.compose.KoinIsolatedContext
 import com.martonegyed.data.local.database.DatabaseDriverFactory
 import coil3.compose.setSingletonImageLoaderFactory
 import com.martonegyed.domain.repository.ImportRepository
 
-import com.martonegyed.presentation.screens.import.ImportScreen
 import com.martonegyed.core.util.getAsyncImageLoader
-import com.martonegyed.presentation.components.common.GlobalSyncOverlay
+import com.martonegyed.presentation.components.common.AppNavigationShell
 import org.koin.compose.koinInject
 
 @Composable
@@ -98,13 +101,16 @@ private fun LibraryContent(controller: LibrarySessionController) {
                     color = MaterialTheme.colorScheme.background
                 ) {
                     androidx.compose.foundation.layout.Column(modifier = Modifier.fillMaxSize()) {
-                        Box(Modifier.weight(1f)) {
-                            Navigator(screen = ImportScreen()) { navigator ->
-                                SlideTransition(navigator)
+                        AppNavigationShell(controller.accountFlow, Modifier.weight(1f))
+                        val accountState by controller.accountFlow.state.collectAsState()
+                        if ((accountState.profileDeferred || accountState.profileSessionRequired) && accountState.page == AccountPage.CLOSED) {
+                            Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+                                Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(if (accountState.profileSessionRequired) { if (accountState.profileDeferred) "Sign in again to finish setup" else "Sign in again to resume sync" } else if (accountState.profile != null) "Your profile is ready" else "Finish your profile to sync", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                    TextButton(onClick = { if (accountState.profileDeferred) controller.accountFlow.finishDeferredProfile() else controller.accountFlow.signInAgain() }) { Text(if (accountState.profileSessionRequired) "Sign in" else if (accountState.profile != null) "Continue" else "Set up") }
+                                }
                             }
-                            AccountPanel(controller.accountFlow)
                         }
-                        GlobalSyncOverlay(controller.accountFlow)
                     }
                 }
             }

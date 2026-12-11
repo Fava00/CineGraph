@@ -23,7 +23,10 @@ markAttempted:
 UPDATE SelectedViewingUpload SET attempted=1 WHERE recordKey=:recordKey;
 
 next:
-SELECT * FROM SelectedViewingUpload WHERE issue IS NULL ORDER BY recordKey LIMIT 1;
+SELECT * FROM SelectedViewingUpload WHERE issue IS NULL AND recordKey NOT LIKE 'rating:%' ORDER BY recordKey LIMIT 1;
+
+nextRating:
+SELECT * FROM SelectedViewingUpload WHERE issue IS NULL AND recordKey LIKE 'rating:%' ORDER BY recordKey LIMIT 1;
 
 block:
 UPDATE SelectedViewingUpload SET issue=:issue WHERE recordKey=:recordKey;

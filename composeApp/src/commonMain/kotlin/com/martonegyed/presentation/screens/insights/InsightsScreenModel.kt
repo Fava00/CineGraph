@@ -23,7 +23,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.LocalDate
-import kotlin.time.ExperimentalTime
 
 
 data class DecadeBucket(
@@ -77,8 +76,7 @@ class InsightsCache {
 data class InsightComputedData(
     val ratingDistribution: List<RatingBucket> = emptyList(),
     val decadeBuckets: List<DecadeBucket> = emptyList(),
-    val habitsSummary: HabitsSummary = HabitsSummary(),
-    val mapCountries: List<AnalyticsSharedModels.MapCountryRow> = emptyList()
+    val habitsSummary: HabitsSummary = HabitsSummary()
 )
 
 
@@ -89,15 +87,27 @@ private data class InsightsDuos(val period: InsightsPeriod, val type: DuoType) :
     override fun dependencies(source: AnalyticsSnapshot): Any =
         AnalyticsPeriod(period.range, period.year, period.month).duos(source, type == DuoType.ACTOR_DIRECTOR)
 }
+private data class InsightsMap(val period: InsightsPeriod) : AnalyticsCacheKey<List<AnalyticsSharedModels.MapCountryRow>> {
+    override fun dependencies(source: AnalyticsSnapshot): Any =
+        AnalyticsPeriod(period.range, period.year, period.month).movies(source)
+            .distinctBy { it.id }.map { it.id to it.productionCountries }
+}
 
 class InsightsScreenModel(
     private val analyticsRepository: AnalyticsRepository,
     private val calculationDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val resultCache: AnalyticsResultCache = AnalyticsResultCache(),
     private val screenCache: InsightsCache = InsightsCache(),
-    parentJob: kotlinx.coroutines.Job? = null
+    parentJob: kotlinx.coroutines.Job? = null,
+    private val initialMode: InsightMode? = null,
+    initialPeriod: InsightPeriod? = null
 ) : LibraryScreenModel(parentJob) {
-    private val _state = MutableStateFlow(InsightsState())
+    private val _state = MutableStateFlow(InsightsState(
+        selectedMode = initialMode ?: InsightMode.RATINGS,
+        selectedRange = initialPeriod?.range ?: StatRange.ALL_TIME,
+        selectedYear = initialPeriod?.year,
+        selectedMonth = initialPeriod?.month
+    ))
     val state = _state.asStateFlow()
     private var snapshot: AnalyticsSnapshot? = null
     private var observationJob: Job? = null
@@ -105,7 +115,9 @@ class InsightsScreenModel(
     private val calculationMutex = Mutex()
 
     init {
-        screenCache.lastState?.let { _state.value = it.copy(isInitialLoading = true) }
+        if (initialMode == null && initialPeriod == null) {
+            screenCache.lastState?.let { _state.value = it.copy(isInitialLoading = true) }
+        }
         observationJob = screenModelScope.launch {
             analyticsRepository.observeSnapshots().collect { source ->
                 snapshot = source
@@ -133,8 +145,9 @@ class InsightsScreenModel(
 
     fun setRange(range: StatRange, year: Int? = null, month: Int? = null) {
         val current = _state.value
-        _state.value = current.copy(selectedRange = range, selectedYear = year ?: current.selectedYear,
-            selectedMonth = month ?: current.selectedMonth)
+        val next = current.copy(selectedRange = range, selectedYear = year, selectedMonth = month)
+        if (next == current) return
+        _state.value = next
         recalculate()
     }
 
@@ -154,7 +167,7 @@ class InsightsScreenModel(
                 withContext(calculationDispatcher) { compute(source, input) }
             }
             _state.value = result
-            screenCache.lastState = result
+            if (initialMode == null) screenCache.lastState = result
         }
     }
 
@@ -162,18 +175,21 @@ class InsightsScreenModel(
         val (range, year, month) = AnalyticsFilters.normalizeRangeSelection(input.selectedRange,
             input.selectedYear, input.selectedMonth, source.availableYears, source.availableMonthsByYear)
         val period = InsightsPeriod(range, year, month)
-        val computed = resultCache.getOrCompute(source, period) {
-            val filtered = AnalyticsFilters.filterMoviesByRange(source.viewings, range, year, month)
-            val uniqueMovies = filtered.distinctBy { it.id }
-            currentCoroutineContext().ensureActive()
-            InsightComputedData(
-                ratingDistribution = computeRatingDistribution(uniqueMovies),
-                decadeBuckets = computeDecadeBreakdown(uniqueMovies),
-                habitsSummary = computeHabits(filtered),
-                mapCountries = AnalyticsFilters.computeMapCountries(uniqueMovies)
-            )
-        }
-        val duos = if (input.selectedMode == InsightMode.DUOS) {
+        val mode = input.selectedMode
+        val computed = if (initialMode == null || (mode != InsightMode.DUOS && mode != InsightMode.MAP)) {
+            resultCache.getOrCompute(source, period) {
+                val filtered = AnalyticsFilters.filterMoviesByRange(source.viewings, range, year, month)
+                val uniqueMovies = filtered.distinctBy { it.id }
+                currentCoroutineContext().ensureActive()
+                InsightComputedData(computeRatingDistribution(uniqueMovies), computeDecadeBreakdown(uniqueMovies), computeHabits(filtered))
+            }
+        } else InsightComputedData()
+        val mapCountries = if (initialMode == null || mode == InsightMode.MAP) {
+            resultCache.getOrCompute(source, InsightsMap(period)) {
+                AnalyticsFilters.computeMapCountries(AnalyticsPeriod(range, year, month).movies(source).distinctBy { it.id })
+            }
+        } else emptyList()
+        val duos = if (mode == InsightMode.DUOS) {
             resultCache.getOrCompute(source, InsightsDuos(period, input.selectedDuoType)) {
                 val filtered = AnalyticsFilters.filterMoviesByRange(source.viewings, range, year, month)
                 computeDuosInMemory(filtered.distinctBy { it.id }, input.selectedDuoType)
@@ -183,7 +199,7 @@ class InsightsScreenModel(
             selectedRange = range, selectedYear = year, selectedMonth = month,
             availableYears = source.availableYears, availableMonthsByYear = source.availableMonthsByYear,
             ratingDistribution = computed.ratingDistribution, decadeBuckets = computed.decadeBuckets,
-            habitsSummary = computed.habitsSummary, mapCountries = computed.mapCountries, topDuos = duos)
+            habitsSummary = computed.habitsSummary, mapCountries = mapCountries, topDuos = duos)
     }
 
     private fun computeRatingDistribution(

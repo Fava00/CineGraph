@@ -1,6 +1,9 @@
+@file:OptIn(ExperimentalNativeApi::class)
+
 package com.martonegyed.presentation.account
 
 import co.touchlab.kermit.Logger
+import kotlin.experimental.ExperimentalNativeApi
 import kotlin.native.Platform
 
 internal actual fun recordSyncCheckTiming(timing: SyncCheckTiming) {
@@ -12,3 +15,7 @@ internal actual fun recordViewingSyncDiagnostic(diagnostic: ViewingSyncDiagnosti
 }
 
 internal actual fun viewingSyncDiagnosticsEnabled() = Platform.isDebugBinary
+
+internal actual fun recordViewingUploadTiming(message: String) {
+    if (Platform.isDebugBinary) Logger.withTag("CineGraphSync").i { message }
+}

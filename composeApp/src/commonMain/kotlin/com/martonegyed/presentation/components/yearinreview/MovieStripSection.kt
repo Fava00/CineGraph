@@ -1,6 +1,7 @@
 package com.martonegyed.presentation.components.yearinreview
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
@@ -23,8 +24,8 @@ fun MovieStripSection(
     showTmdbBadge: Boolean = false,
     onMovieClick: (Movie) -> Unit = {}
 ) {
-    HorizontalRow(items = movies, key = { it.id }) { movie ->
-        Box(modifier = Modifier.width(132.dp)) {
+    HorizontalRow(items = movies, key = { it.id }, contentPadding = PaddingValues(0.dp)) { movie ->
+        Box(modifier = Modifier.width(116.dp)) {
             MovieCard(
                 item = MovieListDisplayModel(
                     id = movie.id,

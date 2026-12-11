@@ -1,5 +1,8 @@
 package com.martonegyed.data.repository.catalog
 
+import app.cash.sqldelight.coroutines.asFlow
+import app.cash.sqldelight.coroutines.mapToList
+
 import com.martonegyed.core.util.exportDate
 import com.martonegyed.data.database.CineGraphDatabase
 import com.martonegyed.data.remote.TmdbApiService
@@ -16,6 +19,16 @@ class LocalMovieSearchRepository(
     private val detailsRepository: SqlDelightMovieDetailsRepository,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default
 ) : MovieSearchRepository {
+    private val history get() = database.recentMovieSearchQueries
+    override val recentQueries = history.recent().asFlow().mapToList(dispatcher)
+
+    override suspend fun recordQuery(query: String) = withContext(dispatcher) {
+        history.transaction {
+            history.record(query.lowercase(), query)
+            history.trimHistory()
+        }
+    }
+
     override suspend fun searchMyLibrary(query: String): List<MovieSearchResult> = withContext(dispatcher) {
         val term = query.trim()
         if (term.isEmpty()) return@withContext emptyList()
@@ -44,7 +57,11 @@ class LocalMovieSearchRepository(
         }
     }
 
-    override suspend fun addToWatchlist(movie: MovieSearchResult): MovieSearchResult = withContext(dispatcher) {
+    override suspend fun prepareForViewing(movie: MovieSearchResult): Long = withContext(dispatcher) {
+        findOrCacheMovie(movie)
+    }
+
+    private suspend fun findOrCacheMovie(movie: MovieSearchResult): Long {
         val tmdbId = movie.tmdbId?.takeIf { it > 0 }
         var localId = if (tmdbId != null) {
             database.movieEntityQueries.getMovieIdByTmdbId(tmdbId.toString()).executeAsOneOrNull()
@@ -73,7 +90,11 @@ class LocalMovieSearchRepository(
             localId = cached.id.takeIf { it > 0 }?.toLong()
                 ?: error("Could not save the TMDb movie locally")
         }
-        val savedId = requireNotNull(localId)
+        return requireNotNull(localId)
+    }
+
+    override suspend fun addToWatchlist(movie: MovieSearchResult): MovieSearchResult = withContext(dispatcher) {
+        val savedId = findOrCacheMovie(movie)
         database.movieEntityQueries.transaction {
             database.movieEntityQueries.addMovieToWatchlist(savedId, exportDate())
         }

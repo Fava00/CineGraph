@@ -1,8 +1,13 @@
+@file:OptIn(ExperimentalTime::class)
+
 package com.martonegyed.data.local.account
 
 import com.martonegyed.data.remote.account.*
-import kotlinx.datetime.Instant
 import kotlinx.serialization.json.Json
+import kotlin.time.ExperimentalTime
+import kotlin.time.Instant
+
+internal const val SHARED_VIEWING_UNAVAILABLE = "The shared viewing is unavailable; this change remains on this device."
 
 class ViewingMutationUpload(private val store: ViewingSyncStore) {
     private val db get() = store.db
@@ -12,8 +17,11 @@ class ViewingMutationUpload(private val store: ViewingSyncStore) {
     private val sync get() = db.viewingSyncQueries
     private val json = Json { encodeDefaults = true; ignoreUnknownKeys = true }
 
+    fun nextFrozen(): ViewingMutationRequest? =
+        pending.next().executeAsOneOrNull()?.let { json.decodeFromString(requireNotNull(it.payload)) }
+
     fun next(): ViewingMutationRequest? = db.transactionWithResult {
-        pending.next().executeAsOneOrNull()?.let { return@transactionWithResult json.decodeFromString(requireNotNull(it.payload)) }
+        nextFrozen()?.let { return@transactionWithResult it }
         val candidate = pending.candidate().executeAsOneOrNull() ?: return@transactionWithResult null
         val baseline = db.viewingRemoteBaselineQueries.get(candidate.logStableId).executeAsOne()
         val previous = json.decodeFromString<RemoteViewing>(baseline.snapshot)
@@ -37,7 +45,7 @@ class ViewingMutationUpload(private val store: ViewingSyncStore) {
         require(json.decodeFromString<ViewingMutationRequest>(requireNotNull(staged.payload)) == request)
         require(reply.status in setOf("applied", "conflict", "unavailable"))
         if (reply.status == "unavailable") {
-            pending.block("The shared viewing is unavailable; this change remains on this device.", id)
+            pending.block(SHARED_VIEWING_UNAVAILABLE, id)
             return@transaction
         }
         val movie = requireNotNull(reply.movie)
@@ -47,6 +55,15 @@ class ViewingMutationUpload(private val store: ViewingSyncStore) {
             val baseline = json.decodeFromString<RemoteViewing>(db.viewingRemoteBaselineQueries.get(id).executeAsOne().snapshot)
             require(stableKey(current.id) == id && stableKey(current.ownerId) == stableKey(store.ownerId) &&
                 stableKey(current.movieId) == stableKey(movie.id) && current.version > 0)
+            if (stableKey(baseline.movieId) != stableKey(current.movieId) &&
+                AccountFilmMergeInbox(db, store.ownerId).isExpectedViewingMove(baseline, current)) {
+                pending.finish(id)
+                return@transaction
+            }
+            if (store.resolution.hasHeldPairDecision(id)) {
+                pending.block("A shared decision has already changed this viewing.", id)
+                return@transaction
+            }
             val change = ViewingChange(requireNotNull(reply.revision), movie, mutation = ViewingMutationEvent(baseline, current))
             sync.review("log:$id", json.encodeToString(change), "${movie.title}: this viewing changed on another device")
             review.autoAttempt("log:$id")

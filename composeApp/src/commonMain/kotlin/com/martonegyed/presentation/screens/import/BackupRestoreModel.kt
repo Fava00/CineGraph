@@ -10,6 +10,7 @@ import com.martonegyed.data.local.transfer.export.BackupMergeReviewPreparation
 import com.martonegyed.data.local.transfer.export.BackupMergeStaging
 import com.martonegyed.data.local.transfer.export.BackupMovieReviewItem
 import com.martonegyed.data.local.transfer.export.BackupMovieReviews
+import com.martonegyed.data.local.transfer.export.backupAuxiliaryKinds
 import com.martonegyed.domain.model.LibraryOwner
 import com.martonegyed.presentation.account.LibraryScreenModel
 import com.martonegyed.presentation.account.LibrarySessionController
@@ -73,7 +74,7 @@ internal class BackupRestoreModel(
             pending = q.countPendingRecords().executeAsOne(), pendingMovies = q.countPendingKind("movies").executeAsOne(),
             pendingLogs = q.countPendingKind("logs").executeAsOne(), hasStarted = q.countAppliedRecords().executeAsOne() > 0,
             hasReadyWork = q.readyMovieBatch(1).executeAsOneOrNull() != null || q.readyLogBatch(1).executeAsOneOrNull() != null ||
-                q.readyCreditBatch(1).executeAsOneOrNull() != null || listOf("customLists", "listEntries", "ignoredMovies").any {
+                q.readyCreditBatch(1).executeAsOneOrNull() != null || backupAuxiliaryKinds.any {
                     q.readyAuxiliaryBatch(it, 1).executeAsOneOrNull() != null
                 }, moviesToReview = BackupMovieReviews(db).items(),
             logsToReview = BackupLogReviews(db).items(), listsToReview = BackupListReviews(db).items(), message = message, messageIsError = messageIsError)

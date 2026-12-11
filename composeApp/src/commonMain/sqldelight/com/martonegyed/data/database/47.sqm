@@ -1,0 +1,8 @@
+CREATE TABLE IF NOT EXISTS CsvRatingConflict (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    movieId INTEGER NOT NULL REFERENCES MovieEntity(id) ON DELETE CASCADE,
+    targetLogStableId TEXT NOT NULL,
+    otherLogStableId TEXT NOT NULL DEFAULT '',
+    incomingRow TEXT NOT NULL,
+    UNIQUE(targetLogStableId, otherLogStableId, incomingRow)
+);

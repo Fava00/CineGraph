@@ -159,12 +159,13 @@ class MovieDetailScreenModel(
         observedMovieId = null
     }
 
-    fun init(initialMovie: Movie) {
+    fun init(initialMovie: Movie, openViewingLog: Boolean = false) {
         screenModelScope.launch {
             val fullMovie = repository.resolveMovie(initialMovie) ?: initialMovie
             _movie.value = fullMovie
             _logs.value = repository.getLogs(fullMovie.id.toLong())
             observePersonalState(fullMovie.id.toLong())
+            if (openViewingLog && fullMovie.id > 0) openLogEntry(MovieLogEntryMode.VIEWING)
             if (repository.needsEnrichment(fullMovie)) enrichMovie(fullMovie)
         }
     }

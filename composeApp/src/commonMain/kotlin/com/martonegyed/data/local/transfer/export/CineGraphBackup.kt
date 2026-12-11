@@ -4,13 +4,14 @@ import com.martonegyed.data.database.CineGraphDatabase
 import com.martonegyed.domain.repository.BackupSource
 import com.martonegyed.domain.repository.BackupOutput
 import com.martonegyed.domain.model.BackupRestoreProgress
+import com.martonegyed.domain.model.StagedMovie
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
 import kotlin.time.ExperimentalTime
 
 @Serializable
-data class CineGraphBackup(
+internal data class CineGraphBackup(
     val version: Int = 1,
     val exportedAt: String,
     val movies: List<MovieBackupRow>,
@@ -18,7 +19,9 @@ data class CineGraphBackup(
     val logs: List<MovieLogBackupRow>,
     val customLists: List<CustomListBackupRow>,
     val listEntries: List<ListEntryBackupRow>,
-    val ignoredMovies: List<IgnoredMovieBackupRow>
+    val ignoredMovies: List<IgnoredMovieBackupRow>,
+    val csvFilmReviews: List<StagedMovie> = emptyList(),
+    val csvRatingReviews: List<BackupCsvRating> = emptyList()
 )
 
 @Serializable
@@ -119,8 +122,9 @@ class BackupExportService(
 ) {
     @OptIn(ExperimentalTime::class)
     fun exportJsonBackup(): String {
+        val csv = BackupCsvReviews(database)
         val backup = CineGraphBackup(
-            version = 3,
+            version = BACKUP_VERSION,
             exportedAt = kotlin.time.Clock.System.now().toString(),
             movies = database.movieEntityQueries.selectAllMovieEntities().executeAsList().map {
                 MovieBackupRow(
@@ -209,7 +213,9 @@ class BackupExportService(
                     tmdbVoteAverage = it.tmdbVoteAverage,
                     createdAt = it.createdAt
                 )
-            }
+            },
+            csvFilmReviews = csv.filmsForBackup(),
+            csvRatingReviews = csv.ratingsForBackup()
         )
 
         return json.encodeToString(CineGraphBackup.serializer(), backup)
@@ -217,8 +223,25 @@ class BackupExportService(
 
     @OptIn(ExperimentalTime::class)
     fun exportJsonBackup(output: BackupOutput, checkActive: () -> Unit = {}) {
-        val compactJson = Json { encodeDefaults = true; explicitNulls = false }
         fun write(value: String) = output.write(value.encodeToByteArray())
+        write("{\"version\":$BACKUP_VERSION,\"exportedAt\":\"")
+        write(kotlin.time.Clock.System.now().toString())
+        write("\"")
+        writeBackupRecords(checkActive) { name, rows ->
+            write(",\"$name\":[")
+            var first = true
+            for (row in rows) {
+                if (!first) write(",")
+                write(row)
+                first = false
+            }
+            write("]")
+        }
+        write("}")
+    }
+
+    internal fun writeBackupRecords(checkActive: () -> Unit, writeRows: (String, Sequence<String>) -> Unit) {
+        val compactJson = Json { encodeDefaults = true; explicitNulls = false }
         fun <T> paged(fetch: (Long) -> List<T>, id: (T) -> Long): Sequence<T> = sequence {
             var afterId = 0L
             while (true) {
@@ -230,19 +253,9 @@ class BackupExportService(
             }
         }
         fun <T> writeArray(name: String, serializer: KSerializer<T>, rows: Sequence<T>) {
-            write("\"$name\":[")
-            var first = true
-            for (row in rows) {
-                if (!first) write(",")
-                write(compactJson.encodeToString(serializer, row))
-                first = false
-            }
-            write("]")
+            writeRows(name, rows.map { compactJson.encodeToString(serializer, it) })
         }
 
-        write("{\"version\":3,\"exportedAt\":")
-        write(compactJson.encodeToString(kotlin.time.Clock.System.now().toString()))
-        write(",")
         writeArray("movies", MovieBackupRow.serializer(),
             paged({ database.movieEntityQueries.selectBackupMovies(it).executeAsList() }, { it.id }).map {
                 MovieBackupRow(
@@ -261,23 +274,19 @@ class BackupExportService(
                     stableId = it.stableId, libraryStableId = it.libraryStableId
                 )
             })
-        write(",")
         writeArray("people", MoviePersonBackupRow.serializer(),
             paged({ database.movieEntityQueries.selectBackupPeople(it).executeAsList() }, { it.id }).map {
                 MoviePersonBackupRow(it.id, it.movieId, it.name, it.job, it.character, it.profilePath)
             })
-        write(",")
         writeArray("logs", MovieLogBackupRow.serializer(),
             paged({ database.movieEntityQueries.selectBackupLogs(it).executeAsList() }, { it.id }).map {
                 MovieLogBackupRow(it.id, it.movieId, it.watchedDate, it.loggedDate, it.rating,
                     it.review, it.isRewatch, it.sourceType, it.stableId, it.ratedDate, it.createdAt)
             })
-        write(",")
         writeArray("customLists", CustomListBackupRow.serializer(),
             paged({ database.movieEntityQueries.selectBackupLists(it).executeAsList() }, { it.id }).map {
                 CustomListBackupRow(it.id, it.name, it.stableId)
             })
-        write(",")
         val entries = sequence {
             var afterListId = 0L
             var afterMovieId = 0L
@@ -295,13 +304,14 @@ class BackupExportService(
         }
         writeArray("listEntries", ListEntryBackupRow.serializer(),
             entries.map { ListEntryBackupRow(it.listId, it.movieId) })
-        write(",")
         writeArray("ignoredMovies", IgnoredMovieBackupRow.serializer(),
             paged({ database.movieEntityQueries.selectBackupIgnored(it).executeAsList() }, { it.tmdbId }).map {
                 IgnoredMovieBackupRow(it.tmdbId, it.title, it.year, it.posterPath, it.overview,
                     it.runtimeMinutes, it.tmdbVoteAverage, it.createdAt)
             })
-        write("}")
+        val csv = BackupCsvReviews(database)
+        writeArray("csvFilmReviews", StagedMovie.serializer(), csv.filmsForBackup().asSequence())
+        writeArray("csvRatingReviews", BackupCsvRating.serializer(), csv.ratingsForBackup().asSequence())
     }
 
     fun restoreJsonBackup(jsonString: String) {
@@ -310,6 +320,8 @@ class BackupExportService(
         validateBackup(backup)
 
         com.martonegyed.data.local.account.WatchlistOutbox(database).replacingLibrary {
+            val csv = BackupCsvReviews(database)
+            csv.clearPending()
             database.movieEntityQueries.clearForBackupRestore()
 
             backup.movies.forEach { movie -> restoreMovieRow(movie, backup.version) }
@@ -321,6 +333,8 @@ class BackupExportService(
             backup.customLists.forEach { list -> restoreListRow(list) }
             backup.listEntries.forEach { entry -> restoreEntryRow(entry) }
             backup.ignoredMovies.forEach { movie -> restoreIgnoredRow(movie) }
+            backup.csvFilmReviews.forEach { csv.stageFilm(Json.encodeToString(it)) }
+            backup.csvRatingReviews.forEach { csv.restoreRating(it, it.movieStableId, it.targetLogStableId, it.otherLogStableId) }
         }
     }
 
@@ -363,6 +377,8 @@ class BackupExportService(
             }
         }
         com.martonegyed.data.local.account.WatchlistOutbox(database).replacingLibrary {
+            val csv = BackupCsvReviews(database)
+            csv.clearPending()
             database.movieEntityQueries.clearForBackupRestore()
             val loadedVersion = scan(setOf("movies", "customLists")) { table, value ->
                 when (table) {
@@ -388,7 +404,8 @@ class BackupExportService(
                 report()
             }
             require(loadedVersion == version) { "Backup changed while reading" }
-            val relatedVersion = scan(setOf("people", "logs", "listEntries", "ignoredMovies")) { table, value ->
+            val csvRatings = mutableListOf<BackupCsvRating>()
+            val relatedVersion = scan(setOf("people", "logs", "listEntries", "ignoredMovies") + backupCsvReviewKinds) { table, value ->
                 when (table) {
                     "people" -> {
                         val person = json.decodeFromString<MoviePersonBackupRow>(value)
@@ -411,11 +428,17 @@ class BackupExportService(
                         require(movie.tmdbId > 0 && ignored.add(movie.tmdbId)) { "Invalid or duplicate ignored movie" }
                         restoreIgnoredRow(movie)
                     }
+                    "csvFilmReviews" -> csv.stageFilm(value)
+                    "csvRatingReviews" -> csvRatings.add(json.decodeFromString(value))
                 }
                 completed++
                 report()
             }
             require(relatedVersion == version) { "Backup changed while reading" }
+            csvRatings.forEach { row ->
+                checkActive()
+                csv.restoreRating(row, row.movieStableId, row.targetLogStableId, row.otherLogStableId)
+            }
             checkActive()
         }
         report(force = true)
@@ -510,7 +533,10 @@ class BackupExportService(
     }
 
     private fun validateBackup(backup: CineGraphBackup) {
-        require(backup.version in 1..3) { "Unsupported CineGraph backup version: ${backup.version}" }
+        require(backup.version in 1..BACKUP_VERSION) { "Unsupported CineGraph backup version: ${backup.version}" }
+        require(backup.version >= 4 || backup.csvFilmReviews.isEmpty() && backup.csvRatingReviews.isEmpty()) {
+            "CSV reviews require CineGraph backup version 4."
+        }
         fun validateStableIds(ids: List<String?>, entity: String, required: Boolean = true) {
             val present = ids.filterNotNull()
             require((!required || backup.version == 1 || present.size == ids.size) &&

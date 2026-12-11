@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS GuestMergeLogMapping (
+    guestStableId TEXT NOT NULL PRIMARY KEY,
+    accountStableId TEXT NOT NULL,
+    accountMovieStableId TEXT NOT NULL
+);

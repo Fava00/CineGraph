@@ -15,11 +15,10 @@ import kotlinx.coroutines.launch
 import kotlin.collections.emptyList
 import kotlin.math.abs
 
-enum class SortOption { DATE_WATCHED, RELEASE_YEAR, RATING, TMDB_RATING, NAME }
-
 enum class CollectionType(val title: String) {
-    LIBRARY("My Library"),
+    LIBRARY("My Movies"),
     WATCHLIST("Watchlist"),
+    CUSTOM_LIST("List"),
     BY_ENTITY("Movies"),
     BY_DECADE("Movies in this decade"),
     BY_RATING("Movies with this rating"),
@@ -35,6 +34,7 @@ class MovieCollectionScreenModel(
         object Library : CollectionRequest
         object Watchlist : CollectionRequest
         object Cached : CollectionRequest
+        data class CustomList(val id: Long, val ranked: Boolean) : CollectionRequest
 
         data class ByEntity(
             val entityType: CollectionEntityType,
@@ -75,6 +75,9 @@ class MovieCollectionScreenModel(
     private val _displayedMovies = MutableStateFlow<List<MovieCollectionRow>>(emptyList())
     val displayedMovies = _displayedMovies.asStateFlow()
 
+    private val _isCollectionEmpty = MutableStateFlow<Boolean?>(null)
+    val isCollectionEmpty = _isCollectionEmpty.asStateFlow()
+
     private val _isGrid = MutableStateFlow(true)
     val isGrid = _isGrid.asStateFlow()
 
@@ -82,17 +85,18 @@ class MovieCollectionScreenModel(
     val searchQuery = _searchQuery.asStateFlow()
 
 
-    private val _currentSort = MutableStateFlow(SortOption.DATE_WATCHED)
-    val currentSort = _currentSort.asStateFlow()
+    private val _sort = MutableStateFlow(CollectionSort())
+    internal val sort = _sort.asStateFlow()
 
-    private val _isAscending = MutableStateFlow(false)
-    val isAscending = _isAscending.asStateFlow()
+    private val _filters = MutableStateFlow(CollectionFilters())
+    internal val filters = _filters.asStateFlow()
 
     private val _currentListType = MutableStateFlow(MovieListType.WATCHED)
     val currentListType = _currentListType.asStateFlow()
 
     private var currentRequest: CollectionRequest = CollectionRequest.Library
-    private var allMovies: List<MovieCollectionRow> = emptyList()
+    private val allMovies = MutableStateFlow<List<MovieCollectionRow>>(emptyList())
+    internal val collectionMovies = allMovies.asStateFlow()
     private var dbJob: Job? = null
 
 
@@ -111,11 +115,13 @@ class MovieCollectionScreenModel(
             LIBRARY -> CollectionRequest.Library
             WATCHLIST -> CollectionRequest.Watchlist
             CACHED -> CollectionRequest.Cached
-            BY_DECADE, BY_ENTITY, BY_RATING, BY_DUO ->
+            BY_DECADE, BY_ENTITY, BY_RATING, BY_DUO, CUSTOM_LIST ->
                 error("Use the typed init function for $type")
         }
         setRequest(request)
     }
+
+    fun initCustomList(id: Long, ranked: Boolean) = setRequest(CollectionRequest.CustomList(id, ranked))
 
     fun initCollectionForDecade(
         decadeStart: Int,
@@ -195,9 +201,17 @@ class MovieCollectionScreenModel(
 
     fun switchListType(listType: MovieListType) {
         if (_currentListType.value == listType) return
+        val previousListType = _currentListType.value
         _currentListType.value = listType
 
         if (supportsListToggle(currentRequest)) {
+            _filters.value = when (listType) {
+                MovieListType.WATCHED -> _filters.value.copy(watched = FilterChoice.ANY)
+                MovieListType.WATCHLIST -> _filters.value.copy(watchlist = FilterChoice.ANY)
+            }
+            if (_sort.value.option == defaultSortFor(previousListType == MovieListType.WATCHLIST)) {
+                _sort.value = CollectionSort(defaultSortFor(listType == MovieListType.WATCHLIST))
+            }
             reloadMovies()
         }
     }
@@ -212,21 +226,32 @@ class MovieCollectionScreenModel(
     }
 
     fun updateSort(option: SortOption) {
-        _currentSort.value = option
-        _isAscending.value = option == SortOption.NAME
+        applyControls(CollectionSort(option), _filters.value)
+    }
+
+    internal fun applyControls(sort: CollectionSort, filters: CollectionFilters) {
+        _sort.value = sort
+        _filters.value = filters
         applyFiltersAndSort()
     }
 
-    fun toggleAscending(ascending: Boolean) {
-        _isAscending.value = ascending
-        applyFiltersAndSort()
-    }
-
-    private fun setRequest(
-        request: CollectionRequest,
-        forceReload: Boolean = false
-    ) {
-        if (!forceReload && currentRequest == request && allMovies.isNotEmpty()) return
+    private fun setRequest(request: CollectionRequest, forceReload: Boolean = false) {
+        if (!forceReload && currentRequest == request && dbJob?.isActive == true) return
+        if (currentRequest != request) {
+            _isCollectionEmpty.value = null
+            if (request is CollectionRequest.CustomList && (currentRequest as? CollectionRequest.CustomList)?.id != request.id) {
+                allMovies.value = emptyList()
+                _displayedMovies.value = emptyList()
+                _filters.value = CollectionFilters()
+                _searchQuery.value = ""
+            }
+            val isWatchlist = request == CollectionRequest.Watchlist
+            _currentListType.value = if (isWatchlist) MovieListType.WATCHLIST else MovieListType.WATCHED
+            val option = if (request is CollectionRequest.CustomList) {
+                if (request.ranked) SortOption.LIST_RANK else SortOption.LIST_ORDER
+            } else defaultSortFor(isWatchlist)
+            _sort.value = CollectionSort(option)
+        }
         currentRequest = request
         reloadMovies()
     }
@@ -238,7 +263,8 @@ class MovieCollectionScreenModel(
             when (val request = currentRequest) {
                 CollectionRequest.Library,
                 CollectionRequest.Cached,
-                CollectionRequest.Watchlist -> observeReactiveCollection(request)
+                CollectionRequest.Watchlist,
+                is CollectionRequest.CustomList -> observeReactiveCollection(request)
 
 
                 is CollectionRequest.ByEntity,
@@ -254,27 +280,31 @@ class MovieCollectionScreenModel(
             CollectionRequest.Library -> repository.observeWatchedMovies()
             CollectionRequest.Watchlist -> repository.observeWatchlistMovies()
             CollectionRequest.Cached -> repository.observeCachedMovies()
+            is CollectionRequest.CustomList -> repository.observeCustomList(request.id)
             else -> error("Reactive loader called with non-reactive request: $request")
         }
 
         movies
             .collect { rows ->
-                allMovies = rows
+                allMovies.value = rows
                 applyFiltersAndSort()
+                _isCollectionEmpty.value = rows.isEmpty()
             }
     }
 
     private suspend fun loadSnapshotCollection(request: CollectionRequest) {
         _isLoading.value = true
         try {
-            allMovies = when (request) {
+            val rows = when (request) {
                 is CollectionRequest.ByEntity -> loadRowsForEntity(request)
                 is CollectionRequest.ByDecade -> loadRowsForDecade(request)
                 is CollectionRequest.ByRating -> loadRowsForRating(request)
                 is CollectionRequest.ByDuo -> loadRowsForDuo(request)
                 else -> emptyList()
             }
+            allMovies.value = rows
             applyFiltersAndSort()
+            _isCollectionEmpty.value = rows.isEmpty()
         } finally {
             _isLoading.value = false
         }
@@ -448,34 +478,15 @@ class MovieCollectionScreenModel(
                 request is CollectionRequest.ByRating ||
                 request is CollectionRequest.ByDuo
 
+    private fun defaultSortFor(watchlist: Boolean): SortOption =
+        if (watchlist) SortOption.DATE_ADDED else SortOption.DATE_WATCHED
+
     private fun applyFiltersAndSort() {
-        var filtered = allMovies
-        if (_searchQuery.value.isNotEmpty()) {
-            filtered = filtered.filter { it.name.contains(_searchQuery.value, ignoreCase = true) }
+        val query = _searchQuery.value
+        val filters = _filters.value
+        val matching = allMovies.value.filter {
+            it.name.contains(query, ignoreCase = true) && filters.matches(it)
         }
-        filtered = when (_currentSort.value) {
-            SortOption.NAME -> if (_isAscending.value) filtered.sortedBy { it.name } else filtered.sortedByDescending { it.name }
-            SortOption.RELEASE_YEAR -> if (_isAscending.value) filtered.sortedBy { it.year } else filtered.sortedByDescending { it.year }
-            SortOption.RATING -> if (_isAscending.value) filtered.sortedBy {
-                it.userRating ?: 0.0
-            } else filtered.sortedByDescending { it.userRating ?: 0.0 }
-
-            SortOption.TMDB_RATING ->
-                if (_isAscending.value) filtered.sortedBy { it.tmdbVoteAverage ?: Double.NEGATIVE_INFINITY }
-                else filtered.sortedByDescending { it.tmdbVoteAverage ?: Double.NEGATIVE_INFINITY }
-
-            SortOption.DATE_WATCHED -> if (_isAscending.value) filtered.sortedBy { sortDateFor(it) } else filtered.sortedByDescending {
-                sortDateFor(
-                    it
-                )
-            }
-        }
-        _displayedMovies.value = filtered
+        _displayedMovies.value = _sort.value.applyTo(matching)
     }
-
-    private fun sortDateFor(row: MovieCollectionRow): String? =
-        when (_currentListType.value) {
-            MovieListType.WATCHED -> row.watchedDate
-            MovieListType.WATCHLIST -> row.watchlistDate ?: row.watchedDate
-        }
 }

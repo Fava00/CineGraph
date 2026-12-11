@@ -1,0 +1,50 @@
+CREATE TABLE FilmIdentityDecision (
+    recordKey TEXT NOT NULL PRIMARY KEY,
+    operationId TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16)))),
+    originalOperationId TEXT NOT NULL,
+    originalRequest TEXT NOT NULL,
+    localMovieId TEXT NOT NULL,
+    localSnapshot TEXT NOT NULL,
+    sourceMovie TEXT,
+    targetMovie TEXT,
+    separateMovieId TEXT,
+    frozenRequest TEXT,
+    attempted INTEGER NOT NULL DEFAULT 0,
+    issue TEXT,
+    CHECK ((targetMovie IS NOT NULL AND separateMovieId IS NULL) OR
+        (targetMovie IS NULL AND separateMovieId IS NOT NULL))
+);
+
+item:
+SELECT * FROM FilmIdentityDecision WHERE recordKey=:recordKey;
+
+save:
+INSERT INTO FilmIdentityDecision(recordKey,originalOperationId,originalRequest,localMovieId,localSnapshot,sourceMovie,targetMovie,separateMovieId)
+VALUES(:recordKey,:originalOperationId,:originalRequest,:localMovieId,:localSnapshot,:sourceMovie,:targetMovie,:separateMovieId);
+
+remove:
+DELETE FROM FilmIdentityDecision WHERE recordKey=:recordKey;
+
+newMovieId:
+SELECT lower(hex(randomblob(16)));
+
+freeze:
+UPDATE FilmIdentityDecision SET frozenRequest=:frozenRequest WHERE recordKey=:recordKey AND frozenRequest IS NULL;
+
+nextPending:
+SELECT recordKey FROM FilmIdentityDecision WHERE frozenRequest IS NOT NULL AND issue IS NULL ORDER BY recordKey LIMIT 1;
+
+markAttempted:
+UPDATE FilmIdentityDecision SET attempted=1 WHERE recordKey=:recordKey;
+
+block:
+UPDATE FilmIdentityDecision SET issue=:issue WHERE recordKey=:recordKey;
+
+nextUnlinked:
+SELECT recordKey FROM FilmIdentityDecision WHERE frozenRequest IS NOT NULL AND issue IS NULL AND sourceMovie IS NULL ORDER BY recordKey LIMIT 1;
+
+pendingCount:
+SELECT count(*) FROM FilmIdentityDecision WHERE frozenRequest IS NOT NULL AND issue IS NULL AND sourceMovie IS NULL;
+
+conflict:
+UPDATE FilmIdentityDecision SET attempted=0, issue=:issue WHERE recordKey=:recordKey;

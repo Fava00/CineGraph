@@ -30,7 +30,8 @@ data class WatchlistMovie(
 @Serializable
 data class WatchlistReply(val status: String, val movie: WatchlistMovie? = null, val revision: Long)
 @Serializable
-data class WatchlistChange(val revision: Long, val movie: WatchlistMovie)
+data class WatchlistChange(val revision: Long, val movie: WatchlistMovie,
+    @SerialName("film_merge") val filmMerge: AccountFilmMergeEvent? = null)
 @Serializable
 data class WatchlistPage(val changes: List<WatchlistChange>, @SerialName("next_revision") val nextRevision: Long)
 

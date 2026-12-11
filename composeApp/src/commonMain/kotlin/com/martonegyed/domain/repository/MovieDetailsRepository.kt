@@ -13,6 +13,8 @@ data class MoviePersonalState(
     val isRewatch: Boolean
 )
 
+data class MovieCardMetadata(val posterPath: String?, val runtimeMinutes: Int?)
+
 interface MovieDetailsRepository {
     suspend fun getMovie(movieId: Long): Movie?
     suspend fun resolveMovie(movie: Movie): Movie?
@@ -21,4 +23,6 @@ interface MovieDetailsRepository {
     fun needsEnrichment(movie: Movie): Boolean
 
     suspend fun refreshMovie(movie: Movie): Movie
+    suspend fun getCardMetadata(tmdbId: Int, known: MovieCardMetadata): MovieCardMetadata
+    suspend fun findTmdbIdByImdbId(imdbId: String): Int?
 }

@@ -3,6 +3,10 @@ package com.martonegyed.presentation.account
 import app.cash.sqldelight.db.SqlDriver
 import com.martonegyed.data.database.CineGraphDatabase
 import com.martonegyed.data.local.database.DatabaseDriverFactory
+import com.martonegyed.data.local.transfer.export.BackupMergeReviewPreparation
+import com.martonegyed.data.local.transfer.export.BackupMergeStaging
+import com.martonegyed.data.local.transfer.export.BackupStagedPreview
+import com.martonegyed.data.local.transfer.export.BackupStagedPreviewer
 import com.martonegyed.data.remote.account.AccountServices
 import com.martonegyed.di.accountModule
 import com.martonegyed.di.appModule
@@ -67,6 +71,8 @@ class LibrarySessionController(
     private val mutableSync = MutableStateFlow<WatchlistSyncWorker?>(null)
     val watchlistSync = mutableSync.asStateFlow()
     private var current: LibraryRuntime? = null
+    private var currentWorker: WatchlistSyncWorker? = null
+    private var currentAllowsSync = true
     private var closed = false
     val accountFlow = AccountFlow(this, accounts, driverFactory)
 
@@ -75,7 +81,7 @@ class LibrarySessionController(
             mutex.withLock {
                 val runtime = checkNotNull(current) { "No library is open." }
                 check(!closed && runtime.owner == owner) { "The active library has changed." }
-                val worker = mutableSync.value
+                val worker = currentWorker
                 val database = runtime.application.koin.get<CineGraphDatabase>()
                 withContext(Dispatchers.Default) {
                     if (worker == null) action(database) else worker.exclusiveForBackup { action(database) }
@@ -89,28 +95,42 @@ class LibrarySessionController(
             action(database, runtime.application.koin.get<SqlDriver>())
         }
 
+    internal suspend fun stageSavedLibraryIntoGuest(source: LibraryOwner.LocalCopy): BackupStagedPreview {
+        val context = currentCoroutineContext()
+        return withBackupSyncHandoffAndDriver(LibraryOwner.Guest) { guest, guestDriver ->
+            val savedDriver = driverFactory.createDriver(source)
+            try {
+                guest.transactionWithResult {
+                    BackupMergeStaging(guest, guestDriver).stageLibrary(CineGraphDatabase(savedDriver), context::ensureActive)
+                    BackupMergeReviewPreparation(guest).prepare(context::ensureActive)
+                    BackupStagedPreviewer(guest).preview().also { context.ensureActive() }
+                }
+            } finally { savedDriver.close() }
+        }
+    }
+
     internal suspend fun runCheckpointedBackup(owner: LibraryOwner,
         onProgress: ((BackupCheckpointProgress) -> Unit)? = null, onBatch: (String, Int) -> Unit = { _, _ -> }) {
         val context = currentCoroutineContext()
         suspend fun batch(phase: String): Int {
             context.ensureActive()
-            val completed = withBackupSyncHandoff(owner) { database ->
-                val worker = mutableSync.value
+            val completed = withBackupSyncHandoffAndDriver(owner) { database, driver ->
+                val worker = currentWorker
                 val watchlistEnabled = database.watchlistSyncQueries.tracking().executeAsOne().enabled == 1L
                 val viewingEnabled = database.viewingSyncQueries.control().executeAsOne().enabled == 1L
                 check(!watchlistEnabled || worker != null) { "Watchlist synchronization is unavailable for this account." }
                 check(!viewingEnabled || worker?.viewings != null) { "Viewing synchronization is unavailable for this account." }
-                val handoff = com.martonegyed.data.local.account.BackupMergeHandoff(database)
+                val handoff = com.martonegyed.data.local.account.BackupMergeHandoff(database, driver)
                 val userId = (owner as? LibraryOwner.Account)?.userId
                 val supported = worker?.viewings?.supportsBackupMutations == true
                 var wakeSync = false
                 val count = when (phase) {
                     "movies" -> handoff.applyNextMovieBatch(50, userId, supported) { context.ensureActive() }.let { wakeSync = it.applied > 0; it.examined }
                     "logs" -> handoff.applyNextLogBatch(50, userId, supported) { context.ensureActive() }.let { wakeSync = it.applied > 0; it.examined }
-                    "people" -> handoff.applyNextCreditBatch(500, userId, supported) { context.ensureActive() }.applied
+                    "people" -> handoff.applyNextCreditBatch(1000, userId, supported) { context.ensureActive() }.applied
                     else -> handoff.applyNextAuxiliaryBatch(phase, 50, userId, supported) { context.ensureActive() }.examined
                 }
-                if (wakeSync && worker != null && mutableSync.value === worker) {
+                if (wakeSync && worker != null && currentWorker === worker) {
                     worker.retry()
                     worker.viewings?.retry()
                 }
@@ -124,7 +144,7 @@ class LibrarySessionController(
             if (completed > 0) onBatch(phase, completed)
             return completed
         }
-        for (phase in listOf("movies", "logs", "people", "customLists", "listEntries", "ignoredMovies")) {
+        for (phase in listOf("movies", "logs", "csvFilmReviews", "csvRatingReviews", "people", "customLists", "listEntries", "ignoredMovies")) {
             onProgress?.invoke(BackupCheckpointProgress(phase, null, null))
             while (batch(phase) > 0) kotlinx.coroutines.yield()
         }
@@ -133,7 +153,7 @@ class LibrarySessionController(
     internal suspend fun applyStagedBackup(owner: LibraryOwner, onProgress: (com.martonegyed.data.local.transfer.export.BackupMergeProgress) -> Unit = {}) {
         val context = currentCoroutineContext()
         val completedWorker = withBackupSyncHandoff(owner) { database ->
-            val worker = mutableSync.value
+            val worker = currentWorker
             val watchlistEnabled = database.watchlistSyncQueries.tracking().executeAsOne().enabled == 1L
             val viewingEnabled = database.viewingSyncQueries.control().executeAsOne().enabled == 1L
             check(!watchlistEnabled || worker != null) { "Watchlist synchronization is unavailable for this account." }
@@ -143,7 +163,7 @@ class LibrarySessionController(
             ) { context.ensureActive() }
             worker
         }
-        if (completedWorker != null && mutableSync.value === completedWorker) {
+        if (completedWorker != null && currentWorker === completedWorker) {
             completedWorker.retry()
             completedWorker.viewings?.retry()
         }
@@ -154,7 +174,7 @@ class LibrarySessionController(
         choice: com.martonegyed.data.local.transfer.export.BackupLogChoice, candidateId: String?) {
         val context = currentCoroutineContext()
         val completedWorker = withBackupSyncHandoff(owner) { database ->
-            val worker = mutableSync.value
+            val worker = currentWorker
             val watchlistEnabled = database.watchlistSyncQueries.tracking().executeAsOne().enabled == 1L
             val viewingEnabled = database.viewingSyncQueries.control().executeAsOne().enabled == 1L
             check(!watchlistEnabled || worker != null) { "Watchlist synchronization is unavailable for this account." }
@@ -165,7 +185,7 @@ class LibrarySessionController(
             ) { context.ensureActive() }
             worker
         }
-        if (completedWorker != null && mutableSync.value === completedWorker) {
+        if (completedWorker != null && currentWorker === completedWorker) {
             completedWorker.retry()
             completedWorker.viewings?.retry()
         }
@@ -175,7 +195,7 @@ class LibrarySessionController(
         val context = currentCoroutineContext()
         return withBackupSyncHandoff(owner) { database ->
             checkBackupSyncReviewSnapshot(database, kind, key, snapshot)
-            val worker = mutableSync.value
+            val worker = currentWorker
             val watchlistEnabled = database.watchlistSyncQueries.tracking().executeAsOne().enabled == 1L
             val viewingEnabled = database.viewingSyncQueries.control().executeAsOne().enabled == 1L
             check(!watchlistEnabled || worker != null) { "Watchlist synchronization is unavailable for this account." }
@@ -183,7 +203,7 @@ class LibrarySessionController(
             val applied = com.martonegyed.data.local.account.BackupMergeHandoff(database).retrySyncReview(
                 kind, key, (owner as? LibraryOwner.Account)?.userId, worker?.viewings?.supportsBackupMutations == true
             ) { context.ensureActive() }
-            if (applied && worker != null && mutableSync.value === worker) {
+            if (applied && worker != null && currentWorker === worker) {
                 worker.retry()
                 worker.viewings?.retry()
             }
@@ -219,7 +239,7 @@ class LibrarySessionController(
         item: com.martonegyed.data.local.transfer.export.BackupMovieReviewItem, candidateId: String?) {
         val context = currentCoroutineContext()
         val completedWorker = withBackupSyncHandoff(owner) { database ->
-            val worker = mutableSync.value
+            val worker = currentWorker
             val watchlistEnabled = database.watchlistSyncQueries.tracking().executeAsOne().enabled == 1L
             val viewingEnabled = database.viewingSyncQueries.control().executeAsOne().enabled == 1L
             check(!watchlistEnabled || worker != null) { "Watchlist synchronization is unavailable for this account." }
@@ -230,7 +250,7 @@ class LibrarySessionController(
             ) { context.ensureActive() }
             worker
         }
-        if (completedWorker != null && mutableSync.value === completedWorker) {
+        if (completedWorker != null && currentWorker === completedWorker) {
             completedWorker.retry()
             completedWorker.viewings?.retry()
         }
@@ -241,24 +261,26 @@ class LibrarySessionController(
             mutableState.value = LibrarySessionState.Changing
             val previous = current
             current = null
+            currentWorker = null
             mutableSync.value = null
             previous?.close()
         }
     }
 
-    internal suspend fun switchTo(owner: LibraryOwner) {
-        cleanupScope.async { changeLibrary(owner) }.await()
+    internal suspend fun switchTo(owner: LibraryOwner, allowSync: Boolean = true) {
+        cleanupScope.async { changeLibrary(owner, allowSync) }.await()
     }
 
-    private suspend fun changeLibrary(owner: LibraryOwner) = withContext(Dispatchers.Main.immediate) {
+    private suspend fun changeLibrary(owner: LibraryOwner, allowSync: Boolean) = withContext(Dispatchers.Main.immediate) {
         mutex.withLock {
             check(!closed) { "Library session is closed" }
-            if (current?.owner == owner) return@withLock
+            if (current?.owner == owner && (owner !is LibraryOwner.Account || currentAllowsSync == allowSync)) return@withLock
             withContext(NonCancellable) {
                 mutableState.value = LibrarySessionState.Changing
                 try {
                     val previous = current
                     current = null
+                    currentWorker = null
                     mutableSync.value = null
                     previous?.close()
                     val lifetime = LibraryLifetime()
@@ -278,8 +300,9 @@ class LibrarySessionController(
                         throw error
                     }
                     current = LibraryRuntime(owner, application, driver, lifetime)
+                    currentAllowsSync = allowSync
                     if (owner is LibraryOwner.Account && accounts.isConfigured) {
-                        val syncPause = SyncPause(application.koin.get(), lifetime.job, network = createSyncNetwork(lifetime.job))
+                        val syncPause = SyncPause(application.koin.get(), lifetime.job, network = createSyncNetwork(lifetime.job), profileSetupRequired = !allowSync)
                         val worker = WatchlistSyncWorker(
                             com.martonegyed.data.local.account.WatchlistSyncStore(application.koin.get(), owner.userId),
                             PausedWatchlistRemote(com.martonegyed.data.remote.account.SupabaseWatchlistRemote(accounts.client, owner.userId), syncPause), lifetime,
@@ -291,11 +314,18 @@ class LibrarySessionController(
                             viewings = ViewingSyncWorker(
                                 com.martonegyed.data.local.account.ViewingSyncStore(application.koin.get(), owner.userId),
                                 PausedViewingRemote(com.martonegyed.data.remote.account.SupabaseViewingRemote(accounts.client, owner.userId), syncPause), lifetime,
-                                syncPause = syncPause),
+                                syncPause = syncPause,
+                                identityEvidence = com.martonegyed.data.remote.account.FilmIdentityEvidenceService(
+                                    application.koin.get<com.martonegyed.data.remote.TmdbApiService>()),
+                                identityDetails = com.martonegyed.data.remote.account.FilmIdentityDetailsService(
+                                    application.koin.get<com.martonegyed.data.remote.TmdbApiService>())),
                             syncPause = syncPause)
-                        mutableSync.value = worker
-                        worker.start()
-                        AccountRealtimeSubscription(accounts.client, owner.userId, lifetime, worker::notifyRemoteChange, worker::notifyRealtimeConnected, syncPause).start()
+                        currentWorker = worker
+                        if (allowSync) {
+                            mutableSync.value = worker
+                            worker.start()
+                            AccountRealtimeSubscription(accounts.client, owner.userId, lifetime, worker::notifyRemoteChange, worker::notifyRealtimeConnected, syncPause).start()
+                        }
                     }
                     mutableState.value = LibrarySessionState.Active(requireNotNull(current))
                 } catch (_: Exception) {
@@ -307,6 +337,42 @@ class LibrarySessionController(
 
     suspend fun openGuest() = switchTo(LibraryOwner.Guest)
 
+    internal suspend fun openGuestAfterAccountDeletion() {
+        openGuest()
+        check((state.value as? LibrarySessionState.Active)?.runtime?.owner == LibraryOwner.Guest)
+    }
+
+    internal suspend fun discardAccountLibrary(owner: LibraryOwner.Account) {
+        suspendLibrary()
+        withContext(Dispatchers.Default) { driverFactory.discardAccountLibrary(owner) }
+    }
+
+    internal suspend fun removeInactiveSavedLibrary(owner: LibraryOwner.LocalCopy) = withContext(Dispatchers.Main.immediate) {
+        mutex.withLock {
+            check(current?.owner != owner && current?.owner !is LibraryOwner.Account)
+            withContext(Dispatchers.Default) { driverFactory.discardAccountLibrary(LibraryOwner.Account(owner.formerUserId)) }
+        }
+    }
+
+    internal suspend fun openDeletedAccountCopy(formerUserId: String) {
+        val owner = LibraryOwner.LocalCopy(formerUserId)
+        suspendLibrary()
+        withContext(Dispatchers.Default) {
+            val driver = driverFactory.createDriver(owner)
+            try {
+                val database = CineGraphDatabase(driver)
+                database.transaction {
+                    database.watchlistSyncQueries.disableTrackingForLocalCopy()
+                    database.viewingSyncQueries.disableTrackingForLocalCopy()
+                }
+            } finally {
+                driver.close()
+            }
+        }
+        switchTo(owner)
+        check((state.value as? LibrarySessionState.Active)?.runtime?.owner == owner)
+    }
+
     suspend fun close() = withContext(Dispatchers.Main.immediate + NonCancellable) {
         mutex.withLock {
             if (closed) return@withLock
@@ -315,6 +381,7 @@ class LibrarySessionController(
             mutableState.value = LibrarySessionState.Changing
             try { current?.close() } finally {
                 current = null
+                currentWorker = null
                 accounts.close()
             }
         }

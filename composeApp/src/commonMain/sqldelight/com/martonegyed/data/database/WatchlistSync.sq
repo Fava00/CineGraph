@@ -84,6 +84,9 @@ SELECT enabled, suppressed FROM WatchlistSyncControl WHERE id = 1;
 enableTracking:
 UPDATE WatchlistSyncControl SET enabled = 1 WHERE id = 1;
 
+disableTrackingForLocalCopy:
+UPDATE WatchlistSyncControl SET enabled = 0, suppressed = 0 WHERE id = 1;
+
 setSuppressed:
 UPDATE WatchlistSyncControl SET suppressed = :suppressed WHERE id = 1;
 
@@ -108,6 +111,9 @@ WHERE d.movieStableId = :movieStableId;
 
 pendingByOperation:
 SELECT * FROM WatchlistPendingOperation WHERE operationId = :operationId;
+
+pendingForMovie:
+SELECT * FROM WatchlistPendingOperation WHERE movieStableId = :movieStableId;
 
 saveRemoteVersion:
 INSERT OR REPLACE INTO WatchlistRemoteState(movieStableId, version) VALUES (:movieStableId, :version);

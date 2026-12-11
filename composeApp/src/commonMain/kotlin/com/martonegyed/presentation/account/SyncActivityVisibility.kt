@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
 internal fun rememberVisibleSyncActivity(busy: Boolean, immediate: Boolean): Boolean {
@@ -14,7 +15,7 @@ internal fun rememberVisibleSyncActivity(busy: Boolean, immediate: Boolean): Boo
     LaunchedEffect(busy) {
         delayed = false
         if (busy) {
-            delay(700)
+            delay(700.milliseconds)
             delayed = true
         }
     }

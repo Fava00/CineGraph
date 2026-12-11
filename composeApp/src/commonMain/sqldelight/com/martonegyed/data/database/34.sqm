@@ -1,0 +1,13 @@
+CREATE TABLE FilmIdentityDecision (
+    recordKey TEXT NOT NULL PRIMARY KEY,
+    operationId TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16)))),
+    originalOperationId TEXT NOT NULL,
+    originalRequest TEXT NOT NULL,
+    localMovieId TEXT NOT NULL,
+    localSnapshot TEXT NOT NULL,
+    sourceMovie TEXT,
+    targetMovie TEXT,
+    separateMovieId TEXT,
+    CHECK ((targetMovie IS NOT NULL AND separateMovieId IS NULL) OR
+        (targetMovie IS NULL AND separateMovieId IS NOT NULL))
+);

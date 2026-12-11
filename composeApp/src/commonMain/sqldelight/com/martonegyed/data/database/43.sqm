@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS GuestMergeBaseline (
+    entryKey TEXT NOT NULL PRIMARY KEY,
+    fingerprint TEXT NOT NULL
+);

@@ -27,6 +27,8 @@ countQueued:
 SELECT count(*) FROM ViewingResolutionQueue;
 held:
 SELECT * FROM ViewingIncomingReview ORDER BY recordKey;
+heldWithReason:
+SELECT * FROM ViewingIncomingReview WHERE issue LIKE ? ORDER BY recordKey;
 heldOne:
 SELECT * FROM ViewingIncomingReview WHERE recordKey=:recordKey;
 clearHeld:

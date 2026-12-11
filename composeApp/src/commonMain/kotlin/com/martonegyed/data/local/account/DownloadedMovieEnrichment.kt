@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalTime::class)
+
 package com.martonegyed.data.local.account
 
 import com.martonegyed.data.database.CineGraphDatabase
@@ -10,6 +12,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.ExperimentalTime
 
 data class DownloadedMetadataStatus(val running: Boolean = false, val completed: Long = 0, val remaining: Long = 0)
 
@@ -47,7 +51,7 @@ class DownloadedMovieEnrichment(
             try { processBatch() }
             catch (error: CancellationException) { throw error }
             catch (_: Exception) { mutable.value = mutable.value.copy(running = false) }
-            delay(if (mutable.value.running) 500 else 5_000)
+            delay((if (mutable.value.running) 500 else 5_000).milliseconds)
         }
     }
 

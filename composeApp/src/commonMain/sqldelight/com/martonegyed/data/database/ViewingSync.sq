@@ -78,6 +78,9 @@ SELECT * FROM ViewingSyncControl WHERE id=1;
 enable:
 UPDATE ViewingSyncControl SET enabled=1 WHERE id=1;
 
+disableTrackingForLocalCopy:
+UPDATE ViewingSyncControl SET enabled=0, paused=0 WHERE id=1;
+
 pause:
 UPDATE ViewingSyncControl SET paused=:paused WHERE id=1;
 
@@ -161,3 +164,14 @@ VALUES(:stableId,:movieId,:watchedDate,:loggedDate,:isRewatch,:sourceType);
 
 record:
 SELECT * FROM ViewingSyncRecord WHERE recordKey=:recordKey;
+
+releaseMergedViewing:
+UPDATE ViewingSyncRecord SET operationId=lower(hex(randomblob(16))),payload=NULL,state='queued',issue=NULL
+WHERE recordKey=:recordKey AND state='blocked' AND logStableId IS NOT NULL;
+
+nextFrozenAddition:
+SELECT * FROM ViewingSyncRecord WHERE state='queued' AND payload IS NOT NULL ORDER BY recordKey LIMIT 1;
+
+rebaseFrozenAddition:
+UPDATE ViewingSyncRecord SET operationId=lower(hex(randomblob(16))),payload=NULL,issue=NULL
+WHERE recordKey=:recordKey AND operationId=:operationId AND state='queued';

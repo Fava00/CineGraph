@@ -1,0 +1,46 @@
+CREATE TABLE CsvRatingConflict (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    movieId INTEGER NOT NULL REFERENCES MovieEntity(id) ON DELETE CASCADE,
+    targetLogStableId TEXT NOT NULL,
+    otherLogStableId TEXT NOT NULL DEFAULT '',
+    incomingRow TEXT NOT NULL,
+    UNIQUE(targetLogStableId, otherLogStableId, incomingRow)
+);
+
+observe:
+SELECT c.*, m.name AS title, m.year AS releaseYear,
+    target.id AS currentLogId, target.rating AS currentRating, target.watchedDate AS watchedDate,
+    target.ratedDate AS ratedDate, target.review AS currentReview,
+    other.id AS otherLogId, other.rating AS otherRating, other.watchedDate AS otherWatchedDate,
+    other.ratedDate AS otherRatedDate, other.review AS otherReview
+FROM CsvRatingConflict c
+JOIN MovieEntity m ON m.id=c.movieId
+LEFT JOIN MovieLogEntity target ON target.stableId=c.targetLogStableId AND target.movieId=c.movieId
+LEFT JOIN MovieLogEntity other ON other.stableId=c.otherLogStableId AND other.movieId=c.movieId
+ORDER BY c.id;
+
+hold:
+INSERT OR IGNORE INTO CsvRatingConflict(movieId,targetLogStableId,otherLogStableId,incomingRow)
+VALUES (?,?,?,?);
+
+get:
+SELECT * FROM CsvRatingConflict WHERE id=:id;
+
+pendingId:
+SELECT id FROM CsvRatingConflict WHERE targetLogStableId=? AND otherLogStableId=? AND incomingRow=?;
+
+backupRows:
+SELECT c.*, m.stableId AS movieStableId, m.name AS movieTitle, m.year AS movieYear
+FROM CsvRatingConflict c JOIN MovieEntity m ON m.id=c.movieId ORDER BY c.id;
+
+hasPair:
+SELECT count(*) FROM CsvRatingConflict WHERE targetLogStableId=? AND otherLogStableId=?;
+
+otherPairReviews:
+SELECT * FROM CsvRatingConflict WHERE targetLogStableId=? AND otherLogStableId=? AND id<>?;
+
+remove:
+DELETE FROM CsvRatingConflict WHERE id=:id;
+
+clear:
+DELETE FROM CsvRatingConflict;

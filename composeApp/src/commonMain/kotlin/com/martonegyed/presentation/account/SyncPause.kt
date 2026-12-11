@@ -5,25 +5,27 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.milliseconds
 
 data class SyncPauseStatus(
     val until: Long = 0,
     val paused: Boolean = false,
     val wifiOnly: Boolean = false,
     val network: SyncNetworkType = SyncNetworkType.UNKNOWN,
-    val networkSupported: Boolean = false
+    val networkSupported: Boolean = false,
+    val profileSetupRequired: Boolean = false
 ) {
     val waitingForWifi get() = wifiOnly && network != SyncNetworkType.WIFI
-    val blocked get() = paused || waitingForWifi
+    val blocked get() = paused || waitingForWifi || profileSetupRequired
 }
 
 class SyncPause(
@@ -31,6 +33,7 @@ class SyncPause(
     job: Job,
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val network: SyncNetwork = UnsupportedSyncNetwork(),
+    private val profileSetupRequired: Boolean = false,
     private val now: () -> Long = { Clock.System.now().toEpochMilliseconds() }
 ) {
     private val scope = CoroutineScope(job + dispatcher)
@@ -41,13 +44,18 @@ class SyncPause(
     init {
         scope.launch {
             state.collectLatest { value ->
-                while (isActive && value.until > 0 && mutable.value.until == value.until) {
+                while (currentCoroutineContext().isActive && value.until > 0 && mutable.value.until == value.until) {
                     val remaining = value.until - now()
                     if (remaining <= 0) {
-                        mutable.update { current -> if (current.until == value.until) status(value.until, current.wifiOnly) else current }
+                        mutable.update { current ->
+                            if (current.until == value.until) status(
+                                value.until,
+                                current.wifiOnly
+                            ) else current
+                        }
                         break
                     }
-                    delay(remaining.coerceAtMost(60_000))
+                    delay(remaining.coerceAtMost(60_000).milliseconds)
                 }
             }
         }
@@ -58,7 +66,14 @@ class SyncPause(
         }
     }
 
-    private fun status(until: Long, wifiOnly: Boolean) = SyncPauseStatus(until, until < 0 || until > now(), wifiOnly, network.state.value, network.supported)
+    private fun status(until: Long, wifiOnly: Boolean) = SyncPauseStatus(
+        until,
+        until < 0 || until > now(),
+        wifiOnly,
+        network.state.value,
+        network.supported,
+        profileSetupRequired
+    )
 
     fun pause(durationMillis: Long?) {
         require(durationMillis == null || durationMillis > 0)
@@ -80,9 +95,12 @@ class SyncPause(
 
     fun allowed(): Boolean {
         val current = mutable.value
-        return !(current.until < 0 || current.until > now()) && (!current.wifiOnly || network.current() == SyncNetworkType.WIFI)
+        return !profileSetupRequired && !(current.until < 0 || current.until > now()) && (!current.wifiOnly || network.current() == SyncNetworkType.WIFI)
     }
-    fun requireAllowed() { if (!allowed()) throw SyncPausedException() }
+
+    fun requireAllowed() {
+        if (!allowed()) throw SyncPausedException()
+    }
 }
 
 class SyncPausedException : Exception()

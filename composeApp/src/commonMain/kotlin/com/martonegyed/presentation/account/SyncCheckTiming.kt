@@ -7,7 +7,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.io.IOException
 import kotlin.time.TimeSource
 
-internal enum class SyncCheckOperation { WATCHLIST, VIEWING_HISTORY }
+internal enum class SyncCheckOperation { WATCHLIST, VIEWING_HISTORY, VIEWING_ADD, WATCHED_ADD, VIEWING_UPDATE, VIEWING_DELETE, SELECTED_ADD }
 
 internal enum class SyncCheckOutcome { SUCCESS, SOCKET_TIMEOUT, REQUEST_TIMEOUT, CONNECTION_FAILURE, FAILURE, CANCELLED, PAUSED }
 

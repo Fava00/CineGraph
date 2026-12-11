@@ -29,6 +29,7 @@ internal fun BackupRestoreDialogs(model: BackupRestoreModel, state: BackupRestor
     var confirmDiscard by remember { mutableStateOf(false) }
     val movie = state.moviesToReview.firstOrNull { it.key == movieKey }
     val list = state.listsToReview.firstOrNull { it.key == listKey }
+    val complete = state.staged && state.pending == 0L && state.reviews == 0
     when {
         state.busy -> AlertDialog(
             onDismissRequest = {},
@@ -43,6 +44,7 @@ internal fun BackupRestoreDialogs(model: BackupRestoreModel, state: BackupRestor
                             state.phase == "people" -> "Restoring cast and crew…"
                             state.phase == "customLists" || state.phase == "listEntries" -> "Restoring lists…"
                             state.phase == "ignoredMovies" -> "Restoring discovery preferences…"
+                            state.phase == "csvFilmReviews" || state.phase == "csvRatingReviews" -> "Restoring pending CSV reviews…"
                             else -> "Getting ready…"
                         }
                     } else if (state.stopping) "Cancelling…" else "Preparing your backup…", style = MaterialTheme.typography.bodyMedium)
@@ -70,8 +72,8 @@ internal fun BackupRestoreDialogs(model: BackupRestoreModel, state: BackupRestor
             text = { Text("Entries already merged into your library will remain. Unprocessed entries and their reviews will be discarded.") },
             confirmButton = { TextButton(onClick = { confirmDiscard = false; model.discard(); close() }) { Text("Discard pending") } },
             dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Cancel") } })
-        else -> AlertDialog(onDismissRequest = close,
-            title = { Text("Restore backup") },
+        else -> AlertDialog(onDismissRequest = if (complete) model::finish else close,
+            title = { Text(if (complete) "Merge complete" else "Restore backup") },
             text = {
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     item {
@@ -120,13 +122,13 @@ internal fun BackupRestoreDialogs(model: BackupRestoreModel, state: BackupRestor
                 }
             },
             confirmButton = {
-                if (state.pending == 0L && state.reviews == 0) Button(onClick = { model.finish(); close() }, enabled = !state.busy) { Text("Finish") }
+                if (complete) Button(onClick = model::finish) { Text("Done") }
                 else if (state.hasReadyWork) Button(onClick = model::apply, enabled = !state.busy) {
                     Text(if (state.hasStarted) "Resume restore" else "Start restore")
                 }
             },
             dismissButton = {
-                TextButton(onClick = close, enabled = !state.busy) { Text("Later") }
+                if (!complete) TextButton(onClick = close, enabled = !state.busy) { Text("Later") }
             })
     }
 }

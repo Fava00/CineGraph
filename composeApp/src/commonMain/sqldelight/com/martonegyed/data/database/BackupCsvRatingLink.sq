@@ -1,0 +1,23 @@
+CREATE TABLE BackupCsvRatingLink (
+    recordKey TEXT NOT NULL PRIMARY KEY,
+    movieStableId TEXT NOT NULL,
+    targetLogStableId TEXT NOT NULL,
+    otherLogStableId TEXT,
+    localTargetLogId TEXT,
+    localOtherLogId TEXT
+);
+
+stage:
+INSERT INTO BackupCsvRatingLink(recordKey, movieStableId, targetLogStableId, otherLogStableId) VALUES (?,?,?,?);
+
+get:
+SELECT * FROM BackupCsvRatingLink WHERE recordKey=?;
+
+recordLogMatch:
+UPDATE BackupCsvRatingLink SET
+    localTargetLogId=CASE WHEN targetLogStableId=:sourceId THEN :localId ELSE localTargetLogId END,
+    localOtherLogId=CASE WHEN otherLogStableId=:sourceId THEN :localId ELSE localOtherLogId END
+WHERE targetLogStableId=:sourceId OR otherLogStableId=:sourceId;
+
+clear:
+DELETE FROM BackupCsvRatingLink;

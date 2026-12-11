@@ -12,4 +12,8 @@ sealed interface LibraryOwner {
             val USER_ID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
         }
     }
+
+    data class LocalCopy(val formerUserId: String) : LibraryOwner {
+        init { Account(formerUserId) }
+    }
 }

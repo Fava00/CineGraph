@@ -61,11 +61,10 @@ internal fun CineGraphDatabase.requiresIdentityApproval(movie: WatchlistMovie, l
 private fun CineGraphDatabase.normallyCanReceiveIdentity(movie: WatchlistMovie, local: String): Boolean {
     val q = watchlistDownloadQueries
     val existing = q.localMovie(local).executeAsOneOrNull() ?: return true
-    if (q.identityCandidates(movie.tmdbId?.toString(), movie.imdbId, movie.letterboxdUri)
-            .executeAsList().any { it.stableId != local }) return false
-    return (movie.tmdbId == null || existing.tmdbId?.toLongOrNull()?.takeIf { it > 0 }?.let { it == movie.tmdbId } != false) &&
-        (movie.imdbId == null || existing.imdbId == null || movie.imdbId == existing.imdbId) &&
-        (movie.letterboxdUri == null || existing.letterboxdUri == null || movie.letterboxdUri == existing.letterboxdUri)
+    return !q.identityCandidates(movie.tmdbId?.toString(), movie.imdbId, movie.letterboxdUri)
+        .executeAsList().any { it.stableId != local } && (movie.tmdbId == null || existing.tmdbId?.toLongOrNull()?.takeIf { it > 0 }?.let { it == movie.tmdbId } != false) &&
+            (movie.imdbId == null || existing.imdbId == null || movie.imdbId == existing.imdbId) &&
+            (movie.letterboxdUri == null || existing.letterboxdUri == null || movie.letterboxdUri == existing.letterboxdUri)
 }
 
 internal fun CineGraphDatabase.receiveMissingIdentity(movie: WatchlistMovie, local: String) {

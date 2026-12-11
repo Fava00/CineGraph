@@ -11,7 +11,7 @@ import androidx.compose.ui.unit.dp
 import com.martonegyed.presentation.screens.import.StagedSourceSummary
 
 @Composable
-fun ReadyToImportCard(sources: List<StagedSourceSummary>) {
+fun ReadyToImportCard(sources: List<StagedSourceSummary>, compact: Boolean) {
     val colors = MaterialTheme.colorScheme
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -19,15 +19,22 @@ fun ReadyToImportCard(sources: List<StagedSourceSummary>) {
         contentColor = colors.onSurfaceVariant,
         shape = RoundedCornerShape(20.dp)
     ) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(
+            modifier = Modifier.padding(
+                horizontal = if (compact) 16.dp else 20.dp,
+                vertical = if (compact) 14.dp else 20.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 16.dp)
+        ) {
             Text(
                 "Ready to import",
+                modifier = Modifier.padding(bottom = if (compact) 3.dp else 0.dp),
                 style = MaterialTheme.typography.titleMedium,
                 color = colors.onSurface
             )
             sources.forEachIndexed { index, source ->
                 if (index > 0) HorizontalDivider(color = colors.outlineVariant)
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 6.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -47,7 +54,10 @@ fun ReadyToImportCard(sources: List<StagedSourceSummary>) {
                         ) {
                             Text(
                                 "${source.count} rows",
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(
+                                    horizontal = if (compact) 8.dp else 10.dp,
+                                    vertical = if (compact) 2.dp else 4.dp
+                                ),
                                 style = MaterialTheme.typography.labelMedium
                             )
                         }

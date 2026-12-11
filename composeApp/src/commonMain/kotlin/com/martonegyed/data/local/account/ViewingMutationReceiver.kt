@@ -67,17 +67,23 @@ class ViewingMutationReceiver(private val store: ViewingSyncStore) {
             hold("this viewing changed on both devices; review before applying"); return@transaction
         }
         if (local == null) {
-            if (before.deletedAt == null || q.removed("movie:$localMovieKey").executeAsOne() > 0 || q.removed(key).executeAsOne() > 0) {
+            val baseline = db.viewingRemoteBaselineQueries.get(id).executeAsOneOrNull()
+            val confirmedDeletion = before.deletedAt != null && baseline != null &&
+                runCatching { json.decodeFromString<RemoteViewing>(baseline.snapshot) == before }.getOrDefault(false)
+            if (before.deletedAt == null || q.removed("movie:$localMovieKey").executeAsOne() > 0 ||
+                q.removed(key).executeAsOne() > 0 && !confirmedDeletion) {
                 hold("this viewing changed on both devices; review before applying"); return@transaction
             }
             val ratingOnly = after.watchedDate == null && after.source.uppercase() in setOf("RATINGS", "MANUAL_RATING")
-            val collision = if (ratingOnly) db.ratingOnlySyncQueries.otherRatings(movie.id, id).executeAsOne() > 0
-                else q.sameDay(movie.id, after.watchedDate).executeAsOne() > 0
+            val collision = if (ratingOnly) review.ratingOnlyLogs(movie.id).executeAsList()
+                .any { it.stableId != id && ratingMayMatch(it, after) }
+                else store.hasViewingCollision(movie.id, after)
             if (after.deletedAt == null && collision) {
                 hold("another viewing may match the restored viewing"); return@transaction
             }
             outbox.applyingRemote {
                 if (after.deletedAt == null) {
+                    if (confirmedDeletion) review.clearDeletion(key)
                     q.insertRemoteViewing(id, movie.id, after.watchedDate, after.loggedDate, if (after.rewatch) 1 else 0, after.source)
                     db.viewingMutationQueries.applyRemoteUpdate(after.watchedDate, after.loggedDate, after.ratedDate, after.rating,
                         after.review, after.createdAt, if (after.rewatch) 1 else 0, after.source, id)
